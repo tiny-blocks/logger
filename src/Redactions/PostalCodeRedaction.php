@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 
 /**
  * Masks a postal code, keeping the leading characters that name the region.
@@ -17,13 +18,13 @@ use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
  * zip code alike, however they are spelled: <code>post*code</code> and <code>zip*code</code>. A bare
  * <code>zip</code> is left out, since a field by that name is as likely to carry an archive.</p>
  */
-final readonly class PostalCodeRedaction implements Redaction
+final readonly class PostalCodeRedaction implements ComposedRedaction
 {
     private const array DEFAULT_FIELDS = ['post*code', 'zip*code'];
 
     private const int DEFAULT_VISIBLE_PREFIX_LENGTH = 3;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $visiblePrefixLength)
     {
@@ -58,6 +59,11 @@ final readonly class PostalCodeRedaction implements Redaction
     public static function default(): PostalCodeRedaction
     {
         return PostalCodeRedaction::from(fields: self::DEFAULT_FIELDS);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

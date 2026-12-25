@@ -27,7 +27,7 @@ final readonly class CloudWatchEnvelope
             $this->metric->dimensions
         );
 
-        return array_merge(
+        return array_replace(
             $fields,
             $dimensions,
             [$name => $this->metric->value],
@@ -37,7 +37,7 @@ final readonly class CloudWatchEnvelope
                     'CloudWatchMetrics' => [
                         [
                             'Namespace'  => $this->metric->namespace->value,
-                            'Dimensions' => [array_keys($dimensions)],
+                            'Dimensions' => [array_map(strval(...), array_keys($dimensions))],
                             'Metrics'    => [
                                 ['Name' => $name, 'Unit' => CloudWatchUnit::from(unit: $this->metric->unit)]
                             ]

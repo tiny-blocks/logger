@@ -9,6 +9,8 @@
     + [Correlation tracking](#correlation-tracking)
         - [At creation time](#at-creation-time)
         - [Derived from an existing logger](#derived-from-an-existing-logger)
+        - [Taken from the context](#taken-from-the-context)
+    + [Exceptions and objects](#exceptions-and-objects)
     + [Minimum log level](#minimum-log-level)
     + [Sensitive data redaction](#sensitive-data-redaction)
         - [Strategy catalog](#strategy-catalog)
@@ -145,6 +147,67 @@ $correlated = $logger->withCorrelation(correlation: Correlation::from(correlatio
 $correlated->info(message: 'payment.started', context: ['amount' => 100.50]);
 ```
 
+#### Taken from the context
+
+When no correlation is bound, a text under the `correlation_id` key of the context fills the column. That is where
+`tiny-blocks/http-correlation-id` puts the identifier of a request, so its entries need no configuration. A bound
+correlation always wins, and the key stays in the data either way. The column shows what the data shows, so a redaction
+of `correlation_id` reaches both.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()
+    ->withComponent(component: 'payment-service')
+    ->build();
+
+$logger->info(message: 'payment.started', context: ['correlation_id' => 'req-abc-123']);
+# component=payment-service correlation_id=req-abc-123 level=INFO key=payment.started
+# data={"correlation_id":"req-abc-123"}
+```
+
+### Exceptions and objects
+
+An exception anywhere in the context, starting with the `exception` key PSR-3 reserves for it, is written as its class,
+message, code, and place, followed by the exceptions that caused it, up to ten in all. No stack trace and no argument
+of a call is written. Any other object is written as `json_encode` writes it.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()
+    ->withComponent(component: 'order-service')
+    ->build();
+
+$logger->error(message: 'order.failed', context: [
+    'exception' => new RuntimeException('Disk full.', 5, new LogicException('No space left.'))
+]);
+# data={"exception":{"class":"RuntimeException","message":"Disk full.","code":5,"file":"/app/order.php:14",
+# "previous":{"class":"LogicException","message":"No space left.","code":0,"file":"/app/order.php:14"}}}
+```
+
+One value that JSON cannot represent never costs the entry. The rest of the context is written, and a marker says what
+was in its place:
+
+| Value                                          | Written as                                |
+|------------------------------------------------|-------------------------------------------|
+| A byte that is not valid UTF-8                 | The Unicode replacement character         |
+| `NAN`, `INF`, `-INF`                           | `[NAN]`, `[INF]`, `[-INF]`                |
+| A resource                                     | `[resource (stream)]`                     |
+| An enum case with no value                     | `[Acme\Channel::EMAIL]`                   |
+| An object whose `jsonSerialize()` raises       | `[Acme\Order raised LogicException]`      |
+| A value that contains itself                   | `[recursion]`                             |
+| A level nested deeper than 64                  | `[too deep]`                              |
+| An object repeated more than 10,000 times      | `[repeated too many times]`               |
+
 ### Minimum log level
 
 Entries below the configured level are discarded before redaction and formatting run. The default is `LogLevel::DEBUG`,
@@ -170,7 +233,13 @@ $logger->warning(message: 'stock.low');    # written
 `LogLevel` also answers severity questions on its own:
 
 ```php
-LogLevel::CRITICAL->isAtLeast(threshold: LogLevel::WARNING);
+<?php
+
+declare(strict_types=1);
+
+use TinyBlocks\Logger\LogLevel;
+
+LogLevel::CRITICAL->isAtLeast(threshold: LogLevel::WARNING); # true
 ```
 
 ### Sensitive data redaction
@@ -195,7 +264,7 @@ of the value survives.
 | `PostalCodeRedaction`       | A postal or zip code, under any of its names    | The leading characters            |
 | `PhoneRedaction`            | A number in a `phone` field                     | Trailing characters               |
 | `SecretRedaction`           | Credentials, by the names they travel under     | Nothing                           |
-| `QueryStringRedaction`      | Whatever rides after the `?` of any URL         | The path                          |
+| `QueryStringRedaction`      | The query and the user information of any URL   | The host and the path             |
 | `QueryParametersRedaction`  | The parsed query parameters of a request        | Only the parameters named         |
 | `FilterExpressionRedaction` | The operand of every comparison in a filter     | The field and the operator        |
 
@@ -279,19 +348,54 @@ NameRedaction::from(fields: ['*_name']);
 ```
 
 Field names are matched by name, not by spelling. A name declared as `postal_code` covers `postalCode`, `PostalCode`,
-and `POSTAL_CODE`, because the key is read in the shape the pattern is written in before the two are compared. That is
-what makes `SecretRedaction` cover an `accessToken` next to an `access_token`, and it never widens a pattern: `*_name`
-still means a name with a qualifier in front of it, so a bare `name` stays out of it. What it does not do is invent a
-separator that was never there, so a `postalcode` written as one word is a different name.
+`POSTAL_CODE`, `postal-code`, `postal.code`, and `Postal Code`, because both sides are read in one shape before they are
+compared. That is what makes `SecretRedaction` cover an `accessToken` next to an `access_token`, and it never widens a
+pattern: `*_name` still means a name with a qualifier in front of it, so a bare `name` stays out of it. What it does not
+do is invent a separator that was never there, so a `postalcode` written as one word is a different name.
 
 Values are matched at any depth, and numbers and other scalars are masked as text. When a matched field holds a list,
-every element is masked, since a list carries values and nothing else. When it holds a map, the map is descended into
-instead, because its keys carry their own meaning and masking them would destroy operational data. Use
-`GenericRedaction::under(...)` to reach a specific key inside such a map.
+every element is masked, since a list carries values and nothing else, and so is every element under a numeric key of a
+list that lost some of its elements. When it holds a map, the map is descended into instead, because its keys carry
+their own meaning and masking them would destroy operational data. Use `GenericRedaction::under(...)` to reach a
+specific key inside such a map.
+
+Objects are covered as well. A matched field that holds an object is masked as the text the object serializes to, or
+hidden whole when the object has fields of its own. Under any other field, the public properties of the object, or what
+its `jsonSerialize()` returns, are matched by name like the keys of a map, however deep they are.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use TinyBlocks\Logger\Redactions\SecretRedaction;
+use TinyBlocks\Logger\StreamLogger;
+
+final readonly class SignIn
+{
+    public function __construct(public string $user, public string $password)
+    {
+    }
+}
+
+$logger = StreamLogger::builder()
+    ->withComponent(component: 'auth-service')
+    ->withRedactions(SecretRedaction::default())
+    ->build();
+
+$logger->info(message: 'session.started', context: [
+    'command'     => new SignIn(user: 'maria', password: 's3cr3t!'),
+    'X-Api-Key'   => 'ak-1',
+    'credentials' => new SignIn(user: 'maria', password: 's3cr3t!')
+]);
+# command     → {"user":"maria","password":"********"}
+# X-Api-Key   → "********"
+# credentials → "********"
+```
 
 #### Document redaction
 
-Masks all characters except the last N (default: 3).
+Masks all characters except the last N (default: 2).
 
 ```php
 <?php
@@ -526,13 +630,15 @@ $logger->info(message: 'session.started', context: [
 # role          → "owner" (unchanged)
 ```
 
-The default covers `*token*`, `*secret*`, `*api_key*`, `*password*`, `*private_key*`, `credentials`, and
-`authorization`. Name your own fields, and the mask length, with `SecretRedaction::from(...)`.
+The default covers `*token*`, `*secret*`, `*cookie*`, `*passwd*`, `*password*`, `*passphrase*`, `*api_key*`,
+`*apikey*`, `*private_key*`, `*privatekey*`, `*credentials*`, and `*authorization*`. Name your own fields, and the mask
+length, with `SecretRedaction::from(...)`.
 
 #### Query string redaction
 
 A URL reaches the log as an ordinary string, so no field name covers what rides after the question mark: an identifier,
-a token, a filter carrying a document. The path is what a reader needs to know which route was called, and it survives.
+a token, a filter carrying a document. The user and the password written before the host are dropped too. The path is
+what a reader needs to know which route was called, and it survives.
 
 ```php
 <?php
@@ -550,11 +656,13 @@ $logger = StreamLogger::builder()
 $logger->info(message: 'request.received', context: [
     'uri'     => '/v1/clients?document=12345678900&page=2',
     'route'   => '/v1/clients',
-    'message' => 'GET https://api.example.com/v1/clients?token=abc123 failed'
+    'message' => 'GET https://api.example.com/v1/clients?token=abc123 failed',
+    'queue'   => 'amqp://worker:s3cr3t@queue.example.com:5672/orders'
 ]);
 # uri     → "/v1/clients?"
 # route   → "/v1/clients" (unchanged, there is nothing after a question mark)
 # message → "GET https://api.example.com/v1/clients? failed"
+# queue   → "amqp://queue.example.com:5672/orders"
 ```
 
 #### Query parameters redaction
@@ -594,7 +702,9 @@ under another name, compose `GenericRedaction::under(...)` with `GenericRedactio
 
 A filter arrives as one string, so the field names inside it are out of reach of any field based strategy, and the
 operand is where the sensitive value sits. Written for the comparison syntax RSQL and FIQL share, including the
-parenthesized list of an `=in=` comparison. What is asked stays readable, what is asked about does not.
+parenthesized list of an `=in=` comparison and operands in quotes. What is asked stays readable, what is asked about
+does not. The short operators `<`, `<=`, `>`, and `>=` also appear in stack traces and in markup, so they are covered
+only where the whole value starts with a comparison, and in the comparisons that follow it.
 
 ```php
 <?php
@@ -613,11 +723,13 @@ $logger->info(message: 'query.received', context: [
     'equality' => 'status==active;document==12345678900',
     'range'    => 'created_at=ge=2026-01-01,created_at=le=2026-02-01',
     'list'     => 'document=in=(12345678900,98765432100)',
+    'quoted'   => 'name=="Smith, John";age>=18',
     'sort'     => 'created_at desc'
 ]);
 # equality → "status==********;document==********"
 # range    → "created_at=ge=********,created_at=le=********"
 # list     → "document=in=********"
+# quoted   → "name==********;age>=********"
 # sort     → "created_at desc" (unchanged, nothing is compared)
 ```
 
@@ -892,6 +1004,10 @@ $logger->info(message: 'user.logged_in', context: ['signature' => 'abc123']);
 # signature → "321cba"
 ```
 
+A custom strategy receives the objects of the context as they were logged, whatever the order it was declared in, and
+the strategies of this library cover the ones it leaves. When a custom strategy calls one of them by itself, objects
+outside the covered fields are not opened, so prefer to give both to the logger.
+
 ### Custom log template
 
 The default output template is:
@@ -919,17 +1035,20 @@ $logger->info(message: 'custom.event', context: ['value' => 42]);
 # [2026-02-21T16:00:00+00:00] custom-service |  | INFO | custom.event | {"value":42}
 ```
 
+The component, the correlation id, and the key are written as a single word, in any template. A space becomes `\u0020`
+and a control character is escaped the same way, so none of them can imitate another field of the line.
+
 ### Metrics
 
 A `Metric` is a measurement expressed without reference to any metric backend: a namespace, a name, a value in a
 `MetricUnit`, the dimensions it is broken down by, and the fields that ride along in the same record. `MetricUnit`
 carries UCUM symbols and base units only, which is what the neutral specifications prescribe: a duration is `0.5` in
 seconds and never `500` in a millisecond unit that does not exist here. A name, a namespace, a dimension name, or a
-field name that carries nothing is refused with `BlankMetricIdentifier`, and one name used by a field and by a
-dimension at once is refused with `DuplicateMetricIdentifier`, because both land at the root of the same record and one
-would silently replace the other. What separates a dimension from a field is cost, not shape. A backend indexes each
-distinct set of dimension values as a series of its own and bills it, while a field stays queryable without multiplying
-anything, which is where a granular attribute belongs.
+field name that carries nothing is refused with `BlankMetricIdentifier`, and one name used by two of the metric, a
+field, and a dimension is refused with `DuplicateMetricIdentifier`, because they all land at the root of the same record
+and one would silently replace the other. What separates a dimension from a field is cost, not shape. A backend indexes
+each distinct set of dimension values as a series of its own and bills it, while a field stays queryable without
+multiplying anything, which is where a granular attribute belongs.
 
 Rendering is a `MetricFormat` concern, and each implementation lives in the folder of the backend it writes for.
 `Metrics\CloudWatch\EmbeddedMetricFormat` is the one for the Amazon CloudWatch Embedded Metric Format, which is a
@@ -1171,6 +1290,9 @@ data={"AppointmentCompleted":1,"_aws":{...}}
 So the logger writes two lines, and what stitches them back together is what it hangs on the metric by itself: the
 `component` and the `correlation_id` of the entries around it. EMF ignores a root key it does not know, and Logs
 Insights can still query it.
+
+A metric has no context, so an identifier that travels only in the `correlation_id` key of the context does not reach
+it. Bind it with `withCorrelation(...)`, once per request, on the logger that writes the metrics.
 
 The severity threshold follows the same split. It is a property of entries, so raising it to quiet the logs never stops
 a series: a measurement carries no severity to compare against.

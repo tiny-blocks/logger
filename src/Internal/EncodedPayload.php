@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal;
 
-use JsonException;
-
 final readonly class EncodedPayload
 {
-    private const string ENCODING_FAILURE = '{"error":"encoding_failed"}';
+    private const int FLAGS = (JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 
     private function __construct(private array $payload)
     {
@@ -21,13 +19,6 @@ final readonly class EncodedPayload
 
     public function toString(): string
     {
-        try {
-            return json_encode(
-                $this->payload,
-                (JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
-            );
-        } catch (JsonException) {
-            return self::ENCODING_FAILURE;
-        }
+        return json_encode($this->payload, (self::FLAGS | JSON_THROW_ON_ERROR));
     }
 }

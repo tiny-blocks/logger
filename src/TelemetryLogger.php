@@ -8,6 +8,7 @@ use Psr\Log\LoggerTrait;
 use Stringable;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
 use TinyBlocks\Logger\Internal\Metrics\MetricWriter;
+use TinyBlocks\Logger\Internal\Redactor\Protection;
 use TinyBlocks\Logger\Internal\Redactor\Redactions;
 use TinyBlocks\Logger\Internal\Stream\LogStream;
 use TinyBlocks\Logger\Metrics\Metric;
@@ -49,7 +50,9 @@ final readonly class TelemetryLogger implements Logger
                 format: $builder->format,
                 stream: LogStream::from(resource: $builder->logger->stream),
                 component: $builder->logger->component,
-                redactions: Redactions::createFrom(elements: $builder->logger->redactions)
+                protection: Protection::from(
+                    redactions: Redactions::createFrom(elements: $builder->logger->redactions)
+                )
             ),
             correlation: $builder->logger->correlation
         );

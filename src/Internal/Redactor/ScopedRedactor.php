@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Redactor;
 
+use TinyBlocks\Logger\Internal\Payload\ObjectView;
 use TinyBlocks\Logger\Redactions\Redaction;
 
 final readonly class ScopedRedactor implements Redaction
@@ -14,21 +15,19 @@ final readonly class ScopedRedactor implements Redaction
 
     public function redact(array $payload): array
     {
+        $redacted = [];
+
         foreach ($payload as $key => $value) {
-            $payload[$key] = $this->redactValue(key: $key, value: $value);
+            $isScoped = $this->scope->matches(field: FieldName::from(key: $key));
+            $content = match (true) {
+                is_array($value)               => $this->redact(payload: $value),
+                $isScoped && is_object($value) => ObjectView::of(object: $value)->content,
+                default                        => $value
+            };
+
+            $redacted[$key] = $isScoped && is_array($content) ? $this->redaction->redact(payload: $content) : $content;
         }
 
-        return $payload;
-    }
-
-    private function redactValue(int|string $key, mixed $value): mixed
-    {
-        if (!is_array($value)) {
-            return $value;
-        }
-
-        $descended = $this->redact(payload: $value);
-
-        return $this->scope->matches(key: $key) ? $this->redaction->redact(payload: $descended) : $descended;
+        return $redacted;
     }
 }

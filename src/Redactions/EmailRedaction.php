@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 
 /**
  * Masks the local part of email field values, keeping a configurable visible prefix and the domain.
  */
-final readonly class EmailRedaction implements Redaction
+final readonly class EmailRedaction implements ComposedRedaction
 {
     private const int DEFAULT_VISIBLE_PREFIX_LENGTH = 2;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $visiblePrefixLength)
     {
@@ -48,6 +49,11 @@ final readonly class EmailRedaction implements Redaction
     public static function default(): EmailRedaction
     {
         return EmailRedaction::from(fields: ['email']);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

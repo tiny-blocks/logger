@@ -8,6 +8,7 @@ use TinyBlocks\Logger\Redactions\Mask;
 
 enum VisibleShape: string
 {
+    case NONE = 'NONE';
     case EDGES = 'EDGES';
     case WORDS = 'WORDS';
     case LOCAL_PART = 'LOCAL_PART';
@@ -69,6 +70,7 @@ enum VisibleShape: string
     public function applyTo(Mask $mask, string $value, int $prefixLength, int $suffixLength): string
     {
         return match ($this) {
+            VisibleShape::NONE       => $mask->applyTo(hidden: $value),
             VisibleShape::EDGES      => VisibleShape::edges(
                 mask: $mask,
                 value: $value,

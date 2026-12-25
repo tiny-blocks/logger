@@ -6,46 +6,44 @@ namespace TinyBlocks\Logger\Internal\Redactor;
 
 final readonly class FieldMatcher
 {
+    private const string NUMERIC = '/\A(?:\[[^\]]*\]|[\d*?_\\\\-])*\z/';
     private const string WILDCARD_CHARACTERS = '*?[';
 
-    private array $patterns;
+    private array $names;
+    private string $expression;
 
-    private array $exactFields;
-
-    public function __construct(array $fields)
+    public function __construct(private array $fields)
     {
-        $patterns = [];
-        $exactFields = [];
+        $names = [];
+        $globs = [];
 
         foreach ($fields as $field) {
-            $normalized = FieldMatcher::normalized(value: (string)$field);
+            $pattern = (string)$field;
 
-            if (strpbrk($normalized, self::WILDCARD_CHARACTERS) === false) {
-                $exactFields[$normalized] = $normalized;
+            if (strpbrk($pattern, self::WILDCARD_CHARACTERS) === false) {
+                $names[FieldName::from(key: $pattern)->value] = $pattern;
                 continue;
             }
 
-            $patterns[] = $normalized;
+            $globs[] = Glob::from(pattern: $pattern)->toExpression();
         }
 
-        $this->patterns = $patterns;
-        $this->exactFields = $exactFields;
+        $template = '~\A(?:%s)\z~su';
+        $this->names = $names;
+        $this->expression = $globs === [] ? '' : sprintf($template, implode('|', $globs));
     }
 
-    private static function normalized(string $value): string
+    public function matches(FieldName $field): bool
     {
-        $separated = preg_replace('/([A-Z]+)([A-Z][a-z])/', '$1_$2', $value);
-        $split = preg_replace('/([a-z\d])([A-Z])/', '$1_$2', (string)$separated);
-
-        return strtolower((string)$split);
+        return isset($this->names[$field->value])
+            || ($this->expression !== '' && preg_match($this->expression, $field->value) === 1);
     }
 
-    public function matches(int|string $key): bool
+    public function coversNumbers(): bool
     {
-        $candidate = FieldMatcher::normalized(value: (string)$key);
-
-        return isset($this->exactFields[$candidate])
-            || ($this->patterns !== []
-                && array_any($this->patterns, static fn(string $pattern): bool => fnmatch($pattern, $candidate)));
+        return array_any(
+            $this->fields,
+            static fn(mixed $field): bool => preg_match(self::NUMERIC, (string)$field) === 1
+        );
     }
 }

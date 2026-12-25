@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 
 /**
  * Masks phone field values, keeping a configurable number of trailing characters visible.
  */
-final readonly class PhoneRedaction implements Redaction
+final readonly class PhoneRedaction implements ComposedRedaction
 {
     private const int DEFAULT_VISIBLE_SUFFIX_LENGTH = 4;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $visibleSuffixLength)
     {
@@ -48,6 +49,11 @@ final readonly class PhoneRedaction implements Redaction
     public static function default(): PhoneRedaction
     {
         return PhoneRedaction::from(fields: ['phone']);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

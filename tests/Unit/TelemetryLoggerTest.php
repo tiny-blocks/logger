@@ -50,6 +50,20 @@ final class TelemetryLoggerTest extends TestCase
         );
     }
 
+    public function testMetricWhenTheValueIsInfiniteThenTheLineSaysIt(): void
+    {
+        /** @Given a telemetry logger */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->build();
+
+        /** @When writing a metric whose value is not a number JSON can hold */
+        $logger->metric(metric: Metric::of(name: 'Ratio', namespace: 'Acme/Waitlist')->withValue(value: INF));
+
+        /** @Then the record survives and says what the value was */
+        self::assertStringContainsString('"Ratio":"[INF]","_aws":{', $this->logStream->contents());
+    }
+
     public function testLogWhenLevelIsUnknownThenThrowsUnknownLogLevel(): void
     {
         /** @Given a telemetry logger */

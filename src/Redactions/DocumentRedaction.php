@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 
 /**
  * Masks document field values, keeping a configurable number of trailing characters visible.
  */
-final readonly class DocumentRedaction implements Redaction
+final readonly class DocumentRedaction implements ComposedRedaction
 {
     private const int DEFAULT_VISIBLE_SUFFIX_LENGTH = 2;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $visibleSuffixLength)
     {
@@ -48,6 +49,11 @@ final readonly class DocumentRedaction implements Redaction
     public static function default(): DocumentRedaction
     {
         return DocumentRedaction::from(fields: ['document']);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

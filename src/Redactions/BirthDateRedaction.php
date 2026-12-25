@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 
 /**
  * Masks a date of birth, keeping the year and the shape of the date visible.
@@ -18,13 +19,13 @@ use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
  * <p>The same value travels under more than one name, so the default covers <code>birth*date</code>
  * and <code>date_of_birth</code>, however they are spelled.</p>
  */
-final readonly class BirthDateRedaction implements Redaction
+final readonly class BirthDateRedaction implements ComposedRedaction
 {
     private const array DEFAULT_FIELDS = ['birth*date', 'date_of_birth'];
 
     private const int DEFAULT_VISIBLE_PREFIX_LENGTH = 4;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $visiblePrefixLength)
     {
@@ -59,6 +60,11 @@ final readonly class BirthDateRedaction implements Redaction
     public static function default(): BirthDateRedaction
     {
         return BirthDateRedaction::from(fields: self::DEFAULT_FIELDS);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

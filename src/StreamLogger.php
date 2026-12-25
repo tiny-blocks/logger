@@ -7,7 +7,9 @@ namespace TinyBlocks\Logger;
 use Psr\Log\LoggerTrait;
 use Stringable;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Internal\CorrelationColumn;
 use TinyBlocks\Logger\Internal\LogFormatter;
+use TinyBlocks\Logger\Internal\Redactor\Protection;
 use TinyBlocks\Logger\Internal\Redactor\Redactions;
 use TinyBlocks\Logger\Internal\Stream\LogStream;
 
@@ -21,7 +23,7 @@ final readonly class StreamLogger implements Logger
     private function __construct(
         private LogStream $stream,
         private LogFormatter $formatter,
-        private Redactions $redactions,
+        private Protection $protection,
         private ?Correlation $correlation,
         private LogLevel $minimumLevel
     ) {
@@ -42,7 +44,7 @@ final readonly class StreamLogger implements Logger
         return new StreamLogger(
             stream: LogStream::from(resource: $builder->stream),
             formatter: $formatter,
-            redactions: Redactions::createFrom(elements: $builder->redactions),
+            protection: Protection::from(redactions: Redactions::createFrom(elements: $builder->redactions)),
             correlation: $builder->correlation,
             minimumLevel: $builder->minimumLevel
         );
@@ -74,11 +76,16 @@ final readonly class StreamLogger implements Logger
             return;
         }
 
+        $payload = $this->protection->applyTo(payload: $context);
         $formatted = $this->formatter->format(
             key: (string)$message,
             level: $logLevel,
-            payload: $this->redactions->applyTo(payload: $context),
-            correlation: $this->correlation
+            payload: $payload,
+            correlation: CorrelationColumn::from(
+                context: $context,
+                payload: $payload,
+                correlation: $this->correlation
+            )
         );
 
         $this->stream->write(content: $formatted);
@@ -89,7 +96,7 @@ final readonly class StreamLogger implements Logger
         return new StreamLogger(
             stream: $this->stream,
             formatter: $this->formatter,
-            redactions: $this->redactions,
+            protection: $this->protection,
             correlation: $correlation,
             minimumLevel: $this->minimumLevel
         );

@@ -16,6 +16,8 @@ use TinyBlocks\Logger\Internal\Redactor\VisibleShape;
  */
 final readonly class Visibility
 {
+    private const int NO_CHARACTER = 0;
+
     private function __construct(
         private VisibleShape $shape,
         private int $prefixLength,
@@ -35,7 +37,11 @@ final readonly class Visibility
      */
     public static function none(): Visibility
     {
-        return new Visibility(shape: VisibleShape::EDGES, prefixLength: 0, suffixLength: 0);
+        return new Visibility(
+            shape: VisibleShape::NONE,
+            prefixLength: self::NO_CHARACTER,
+            suffixLength: self::NO_CHARACTER
+        );
     }
 
     /**

@@ -54,8 +54,19 @@ final class MetricTest extends TestCase
         $metric->withDimension(name: ' ', value: 'saas');
     }
 
-    #[DataProvider('blankIdentifierProvider')]
+    public function testWithFieldWhenNamedLikeTheMetricThenRefusesIt(): void
+    {
+        /** @Given a metric */
+        $metric = Metric::of(name: 'Duration', namespace: 'Acme/Waitlist');
 
+        /** @Then the name that would replace the measurement is refused */
+        $this->expectException(DuplicateMetricIdentifier::class);
+
+        /** @When adding a field with the name of the metric */
+        $metric->withField(name: 'Duration', value: 7);
+    }
+
+    #[DataProvider('blankIdentifierProvider')]
     public function testOfWhenAnIdentifierIsBlankThenRefusesAndNamesIt(
         string $name,
         string $namespace,
@@ -84,6 +95,18 @@ final class MetricTest extends TestCase
         self::assertSame('saas', $derived->dimensions['subscription_type']->value);
         self::assertSame('monthly', $derived->dimensions['billing_cycle']->value);
         self::assertSame([], $metric->dimensions);
+    }
+
+    public function testWithDimensionWhenNamedLikeTheMetricThenRefusesIt(): void
+    {
+        /** @Given a metric */
+        $metric = Metric::of(name: 'Duration', namespace: 'Acme/Waitlist');
+
+        /** @Then the name that the measurement would replace is refused */
+        $this->expectException(DuplicateMetricIdentifier::class);
+
+        /** @When adding a dimension with the name of the metric */
+        $metric->withDimension(name: 'Duration', value: 'slow');
     }
 
     public function testOfWhenMeasuredThenDerivesFromTheCounterItStartsAs(): void
@@ -122,8 +145,8 @@ final class MetricTest extends TestCase
         /** @Then the refusal names the identifier both would land under, in this order too */
         $this->expectException(DuplicateMetricIdentifier::class);
         $this->expectExceptionMessage(
-            'The name <plan> is carried by a field and by a dimension at once. Both land at the root of the '
-            . 'same record, so one would silently replace the other.'
+            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension. All of '
+            . 'them land at the root of the same record, so one would silently replace the other.'
         );
 
         /** @When declaring a dimension under the same name */
@@ -139,8 +162,8 @@ final class MetricTest extends TestCase
         /** @Then the refusal names the identifier both would land under */
         $this->expectException(DuplicateMetricIdentifier::class);
         $this->expectExceptionMessage(
-            'The name <plan> is carried by a field and by a dimension at once. Both land at the root of the '
-            . 'same record, so one would silently replace the other.'
+            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension. All of '
+            . 'them land at the root of the same record, so one would silently replace the other.'
         );
 
         /** @When carrying a field under the same name */
