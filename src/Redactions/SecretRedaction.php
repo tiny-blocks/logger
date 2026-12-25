@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Redactions;
 
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
+
 /**
  * Masks credential field values entirely, leaving neither the value nor its length visible.
  *
@@ -11,21 +13,26 @@ namespace TinyBlocks\Logger\Redactions;
  * mask is fixed. The default field list follows the naming conventions credentials travel under
  * rather than a fixed set of names, which is what covers the field nobody remembered to declare.</p>
  */
-final readonly class SecretRedaction implements Redaction
+final readonly class SecretRedaction implements ComposedRedaction
 {
     private const array DEFAULT_FIELDS = [
         '*token*',
+        '*apikey*',
+        '*cookie*',
+        '*passwd*',
         '*secret*',
         '*api_key*',
         '*password*',
-        'credentials',
-        'authorization',
-        '*private_key*'
+        '*passphrase*',
+        '*privatekey*',
+        '*credentials*',
+        '*private_key*',
+        '*authorization*'
     ];
 
     private const int DEFAULT_FIXED_MASK_LENGTH = 8;
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields, int $fixedMaskLength)
     {
@@ -52,6 +59,11 @@ final readonly class SecretRedaction implements Redaction
     public static function default(): SecretRedaction
     {
         return SecretRedaction::from(fields: self::DEFAULT_FIELDS);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

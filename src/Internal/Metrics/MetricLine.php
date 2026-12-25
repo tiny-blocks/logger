@@ -6,7 +6,7 @@ namespace TinyBlocks\Logger\Internal\Metrics;
 
 use TinyBlocks\Logger\Exceptions\RedactedDimension;
 use TinyBlocks\Logger\Internal\EncodedPayload;
-use TinyBlocks\Logger\Internal\Redactor\Redactions;
+use TinyBlocks\Logger\Internal\Redactor\Protection;
 use TinyBlocks\Logger\Metrics\Metric;
 use TinyBlocks\Logger\Metrics\MetricFormat;
 
@@ -20,7 +20,7 @@ final readonly class MetricLine
         MetricFormat $format,
         Metric $metric,
         string $component,
-        Redactions $redactions,
+        Protection $protection,
         string $correlationId
     ): MetricLine {
         $values = [];
@@ -35,7 +35,7 @@ final readonly class MetricLine
             $dimensions[$name] = $dimension->value;
         }
 
-        $sensitive = array_diff_assoc($dimensions, $redactions->applyTo(payload: $dimensions));
+        $sensitive = array_diff_assoc($dimensions, $protection->applyTo(payload: $dimensions));
 
         foreach (array_keys($sensitive) as $name) {
             throw new RedactedDimension(dimension: (string)$name);
@@ -43,7 +43,7 @@ final readonly class MetricLine
 
         $carried = $metric->withoutFields();
 
-        foreach ($redactions->applyTo(payload: $values) as $name => $value) {
+        foreach ($protection->applyTo(payload: $values) as $name => $value) {
             $carried = $carried->withField(name: (string)$name, value: $value);
         }
 
@@ -56,6 +56,8 @@ final readonly class MetricLine
 
     public function toString(): string
     {
-        return sprintf('%s%s', EncodedPayload::from(payload: $this->payload)->toString(), PHP_EOL);
+        $encoded = EncodedPayload::from(payload: Protection::none()->applyTo(payload: $this->payload));
+
+        return sprintf('%s%s', $encoded->toString(), PHP_EOL);
     }
 }

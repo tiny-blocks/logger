@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Redactions;
 
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
+
 /**
  * Masks the query parameters of a logged request, keeping only the ones named.
  *
@@ -15,11 +17,11 @@ namespace TinyBlocks\Logger\Redactions;
  * of this ecosystem puts them. For a payload that carries them under another name, compose
  * {@see GenericRedaction::under()} with {@see GenericRedaction::keeping()} instead.</p>
  */
-final readonly class QueryParametersRedaction implements Redaction
+final readonly class QueryParametersRedaction implements ComposedRedaction
 {
     private const string PARENT = 'query_parameters';
 
-    private Redaction $redactor;
+    private ComposedRedaction $redactor;
 
     private function __construct(array $fields)
     {
@@ -48,6 +50,11 @@ final readonly class QueryParametersRedaction implements Redaction
     public static function keeping(array $fields): QueryParametersRedaction
     {
         return new QueryParametersRedaction(fields: $fields);
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor->core();
     }
 
     public function redact(array $payload): array

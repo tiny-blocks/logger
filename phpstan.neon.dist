@@ -20,6 +20,10 @@ parameters:
         - identifier: missingType.iterableValue
           path: src/Internal/Redactor/*.php
         - identifier: missingType.iterableValue
+          path: src/Internal/Payload/*.php
+        - identifier: missingType.iterableValue
+          path: src/Internal/CorrelationColumn.php
+        - identifier: missingType.iterableValue
           path: src/LogEntry.php
         - identifier: missingType.iterableValue
           path: src/Redactions/*.php
@@ -49,6 +53,26 @@ parameters:
         # each one to string before comparing, so the language cannot prove the type at that point.
         - identifier: cast.string
           path: src/Internal/Redactor/FieldMatcher.php
+        # Coverages, plans and renderings live in plain arrays used as caches and pipelines, and the mask of
+        # a strategy is a plain Closure. Native PHP cannot state what those hold, and PHPDoc is prohibited on
+        # Internal types, so the element type is lost when it is read back.
+        - identifier: return.type
+          path: src/Internal/Redactor/*.php
+        - identifier: callable.nonCallable
+          path: src/Internal/Redactor/FieldPlan.php
+        # The walk checks that the element is an array before it asks for its branch, which reads it back out
+        # of the plain payload, and the objects under it hand over whatever they hold.
+        - identifier: argument.type
+          path: src/Internal/Payload/PayloadWalk.php
+        # preg_replace_callback() hands the matched character over inside a plain array, and the closure
+        # parameter cannot name its element type without PHPDoc. It yields null only for text that is not
+        # valid UTF-8, and the text was scrubbed just before.
+        - identifier: return.type
+          path: src/Internal/EscapedField.php
+        - identifier: argument.type
+          path: src/Internal/EscapedField.php
+        - identifier: offsetAccess.invalidOffset
+          path: src/Internal/EscapedField.php
         # LogStream wraps a stream resource the language can only promote as mixed; fwrite then
         # receives that mixed handle. Internal collaborator with intrinsic resource state.
         - identifier: argument.type
@@ -111,5 +135,13 @@ parameters:
         - identifier: missingType.iterableValue
           path: tests/Unit/LogLevelTest.php
         - identifier: missingType.iterableValue
+          path: tests/Unit/PayloadTest.php
+        - identifier: missingType.iterableValue
+          path: tests/Unit/RedactionsTest.php
+        - identifier: missingType.iterableValue
           path: tests/Unit/StreamLoggerTest.php
+        # The employee refers to its peers in a plain public array on purpose, which is the shape whose
+        # endless references the payload tests exercise.
+        - identifier: missingType.iterableValue
+          path: tests/Models/Employee.php
     reportUnmatchedIgnoredErrors: true

@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\MalformedRedactionPattern;
+use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
 use TinyBlocks\Logger\Internal\Redactor\FieldMatcher;
-use TinyBlocks\Logger\Internal\Redactor\FieldRemover;
-use TinyBlocks\Logger\Internal\Redactor\PatternRedactor;
-use TinyBlocks\Logger\Internal\Redactor\Redactor;
+use TinyBlocks\Logger\Internal\Redactor\KeepingRule;
+use TinyBlocks\Logger\Internal\Redactor\MaskingRule;
+use TinyBlocks\Logger\Internal\Redactor\RemovingRule;
+use TinyBlocks\Logger\Internal\Redactor\RewritingRule;
+use TinyBlocks\Logger\Internal\Redactor\RuleSet;
 use TinyBlocks\Logger\Internal\Redactor\ScopedRedactor;
-use TinyBlocks\Logger\Internal\Redactor\VisibleFieldRedactor;
+use TinyBlocks\Logger\Internal\Redactor\TextPattern;
 
 /**
  * The redaction for data the library knows nothing about, pointed at what it must protect.
@@ -20,7 +23,7 @@ use TinyBlocks\Logger\Internal\Redactor\VisibleFieldRedactor;
  * one whenever none of them fits, and for whatever they cannot express: dropping a field, keeping
  * an allow list, rewriting matched text, or narrowing another redaction to one branch.</p>
  */
-final readonly class GenericRedaction implements Redaction
+final readonly class GenericRedaction implements ComposedRedaction
 {
     private function __construct(private Redaction $redactor)
     {
@@ -35,8 +38,13 @@ final readonly class GenericRedaction implements Redaction
      */
     public static function under(string $parent, Redaction $redaction): GenericRedaction
     {
+        $scope = new FieldMatcher(fields: [$parent]);
+        $core = $redaction instanceof ComposedRedaction ? $redaction->core() : $redaction;
+
         return new GenericRedaction(
-            redactor: new ScopedRedactor(scope: new FieldMatcher(fields: [$parent]), redaction: $redaction)
+            redactor: $core instanceof RuleSet
+                ? $core->under(scope: $scope)
+                : new ScopedRedactor(scope: $scope, redaction: $core)
         );
     }
 
@@ -55,9 +63,11 @@ final readonly class GenericRedaction implements Redaction
         $rendering = ($mask ?? Mask::fixed());
 
         return new GenericRedaction(
-            redactor: new VisibleFieldRedactor(
-                fields: new FieldMatcher(fields: $fields),
-                maskingFunction: $rendering->applyTo(...)
+            redactor: RuleSet::single(
+                rule: new KeepingRule(
+                    fields: new FieldMatcher(fields: $fields),
+                    maskingFunction: $rendering->applyTo(...)
+                )
             )
         );
     }
@@ -75,9 +85,11 @@ final readonly class GenericRedaction implements Redaction
         $visible = ($visibility ?? Visibility::none());
 
         return new GenericRedaction(
-            redactor: new Redactor(
-                fields: new FieldMatcher(fields: $fields),
-                maskingFunction: static fn(string $value): string => $visible->applyTo(mask: $mask, value: $value)
+            redactor: RuleSet::single(
+                rule: new MaskingRule(
+                    fields: new FieldMatcher(fields: $fields),
+                    maskingFunction: static fn(string $value): string => $visible->applyTo(mask: $mask, value: $value)
+                )
             )
         );
     }
@@ -93,7 +105,9 @@ final readonly class GenericRedaction implements Redaction
      */
     public static function removing(array $fields): GenericRedaction
     {
-        return new GenericRedaction(redactor: new FieldRemover(fields: new FieldMatcher(fields: $fields)));
+        return new GenericRedaction(
+            redactor: RuleSet::single(rule: new RemovingRule(fields: new FieldMatcher(fields: $fields)))
+        );
     }
 
     /**
@@ -109,7 +123,16 @@ final readonly class GenericRedaction implements Redaction
      */
     public static function replacing(string $pattern, string $replacement): GenericRedaction
     {
-        return new GenericRedaction(redactor: new PatternRedactor(pattern: $pattern, replacement: $replacement));
+        return new GenericRedaction(
+            redactor: RuleSet::single(
+                rule: new RewritingRule(pattern: TextPattern::from(pattern: $pattern, replacement: $replacement))
+            )
+        );
+    }
+
+    public function core(): Redaction
+    {
+        return $this->redactor;
     }
 
     public function redact(array $payload): array

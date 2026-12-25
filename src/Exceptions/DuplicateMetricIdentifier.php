@@ -12,8 +12,8 @@ final class DuplicateMetricIdentifier extends InvalidArgumentException
     {
         parent::__construct(
             message: sprintf(
-                'The name <%s> is carried by a field and by a dimension at once. Both land at the root of the '
-                . 'same record, so one would silently replace the other.',
+                'The name <%s> is carried by two of these at once: the metric, a field, and a dimension. All of '
+                . 'them land at the root of the same record, so one would silently replace the other.',
                 $this->identifier
             )
         );

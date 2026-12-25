@@ -20,9 +20,9 @@ enum MaskStyle: string
     private static function withoutLettersAndDigits(string $value): string
     {
         $masked = array_map(
-            static fn(string $character): string => preg_match('/[\p{L}\p{N}]/u', $character) === 1
-                ? self::MASK_CHARACTER
-                : $character,
+            static fn(string $character): string => preg_match('/[\p{L}\p{N}]/u', $character) === 0
+                ? $character
+                : self::MASK_CHARACTER,
             mb_str_split($value, 1, 'UTF-8')
         );
 

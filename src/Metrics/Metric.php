@@ -28,7 +28,10 @@ final readonly class Metric
         public MetricNamespace $namespace,
         public array $dimensions
     ) {
-        $shared = array_key_first(array_intersect_key($fields, $dimensions));
+        $shared = array_key_first(array_replace(
+            array_intersect_key($fields, $dimensions),
+            array_intersect_key([$name->value => $name], array_replace($fields, $dimensions))
+        ));
 
         if (!is_null($shared)) {
             throw new DuplicateMetricIdentifier(identifier: (string)$shared);
@@ -84,7 +87,7 @@ final readonly class Metric
      * @param string|int|float $value The field value.
      * @return Metric A copy with the field set.
      * @throws BlankMetricIdentifier If the field name carries nothing.
-     * @throws DuplicateMetricIdentifier If a dimension already carries that name.
+     * @throws DuplicateMetricIdentifier If the metric or a dimension already carries that name.
      */
     public function withField(string $name, string|int|float $value): Metric
     {
@@ -92,7 +95,7 @@ final readonly class Metric
             name: $this->name,
             unit: $this->unit,
             value: $this->value,
-            fields: [...$this->fields, $name => MetricField::of(name: $name, value: $value)],
+            fields: array_replace($this->fields, [$name => MetricField::of(name: $name, value: $value)]),
             namespace: $this->namespace,
             dimensions: $this->dimensions
         );
@@ -128,7 +131,7 @@ final readonly class Metric
      * @param string $value The dimension value.
      * @return Metric A copy with the dimension set.
      * @throws BlankMetricIdentifier If the dimension name carries nothing.
-     * @throws DuplicateMetricIdentifier If a field already carries that name.
+     * @throws DuplicateMetricIdentifier If the metric or a field already carries that name.
      */
     public function withDimension(string $name, string $value): Metric
     {
@@ -138,7 +141,10 @@ final readonly class Metric
             value: $this->value,
             fields: $this->fields,
             namespace: $this->namespace,
-            dimensions: [...$this->dimensions, $name => MetricDimension::of(name: $name, value: $value)]
+            dimensions: array_replace(
+                $this->dimensions,
+                [$name => MetricDimension::of(name: $name, value: $value)]
+            )
         );
     }
 

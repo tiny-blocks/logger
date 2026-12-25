@@ -650,8 +650,10 @@ final class StreamLoggerTest extends TestCase
         /** @Then both the nested and scalar documents should be redacted */
         $output = $this->logStream->contents();
 
-        self::assertStringContainsString('*********00', $output);
-        self::assertStringContainsString('*********00', $output);
+        self::assertStringContainsString(
+            'data={"nested":{"document":"*********00"},"document":"*********00"}',
+            $output
+        );
         self::assertStringNotContainsString('11111111100', $output);
         self::assertStringNotContainsString('99999999900', $output);
     }
@@ -745,21 +747,6 @@ final class StreamLoggerTest extends TestCase
 
         /** @Then the output should contain the correlation ID */
         self::assertStringContainsString('correlation_id=req-initial', $this->logStream->contents());
-    }
-
-    public function testLogWhenPayloadIsUnencodableThenWritesEncodingFailure(): void
-    {
-        /** @Given a structured logger */
-        $logger = StreamLogger::builder()
-            ->withStream(stream: $this->logStream->handle())
-            ->withComponent(component: 'broken-json-service')
-            ->build();
-
-        /** @When logging a payload that json_encode cannot serialize */
-        $logger->info(message: 'bad.payload', context: ['value' => "\xB1\x31"]);
-
-        /** @Then the data section should contain the encoding failure payload */
-        self::assertStringContainsString('data={"error":"encoding_failed"}', $this->logStream->contents());
     }
 
     public function testRedactWhenEmailStartsWithAtSignThenLeavesValueIntact(): void

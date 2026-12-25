@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Internal\Metrics;
 
 use TinyBlocks\Logger\Correlation;
-use TinyBlocks\Logger\Internal\Redactor\Redactions;
+use TinyBlocks\Logger\Internal\Redactor\Protection;
 use TinyBlocks\Logger\Internal\Stream\LogStream;
 use TinyBlocks\Logger\Metrics\Metric;
 use TinyBlocks\Logger\Metrics\MetricFormat;
@@ -16,7 +16,7 @@ final readonly class MetricWriter
         private MetricFormat $format,
         private LogStream $stream,
         private string $component,
-        private Redactions $redactions
+        private Protection $protection
     ) {
     }
 
@@ -26,7 +26,7 @@ final readonly class MetricWriter
             format: $this->format,
             metric: $metric,
             component: $this->component,
-            redactions: $this->redactions,
+            protection: $this->protection,
             correlationId: ($correlation->correlationId ?? '')
         );
 

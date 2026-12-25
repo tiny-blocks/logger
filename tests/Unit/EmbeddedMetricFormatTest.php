@@ -30,6 +30,25 @@ final class EmbeddedMetricFormatTest extends TestCase
         self::assertSame([[]], EmbeddedMetricPayload::from(payload: $payload)->dimensions());
     }
 
+    public function testFormatWhenNamesAreNumericThenEveryOneSurvives(): void
+    {
+        /** @Given a counter whose fields and dimensions are named after status codes */
+        $metric = Metric::of(name: 'Responses', namespace: 'Acme/Waitlist')
+            ->withField(name: '200', value: 5)
+            ->withField(name: '404', value: 2)
+            ->withDimension(name: '500', value: 'slow')
+            ->withDimension(name: '503', value: 'late');
+
+        /** @When rendering it */
+        $payload = EmbeddedMetricFormat::default()->format(metric: $metric);
+
+        /** @Then each value is under its own name */
+        self::assertSame([200 => 5, 404 => 2, 500 => 'slow', 503 => 'late'], array_slice($payload, 0, 4, true));
+
+        /** @And the dimensions are declared as text, which is what EMF reads */
+        self::assertSame([['500', '503']], EmbeddedMetricPayload::from(payload: $payload)->dimensions());
+    }
+
     public function testFormatWhenTimestampRenderedThenIsInMilliseconds(): void
     {
         /** @Given a counter */

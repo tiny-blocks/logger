@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Logger\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TinyBlocks\Logger\Exceptions\MalformedRedactionPattern;
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
@@ -18,6 +19,7 @@ use TinyBlocks\Logger\Redactions\PhoneRedaction;
 use TinyBlocks\Logger\Redactions\PostalCodeRedaction;
 use TinyBlocks\Logger\Redactions\QueryParametersRedaction;
 use TinyBlocks\Logger\Redactions\QueryStringRedaction;
+use TinyBlocks\Logger\Redactions\Redaction;
 use TinyBlocks\Logger\Redactions\SecretRedaction;
 use TinyBlocks\Logger\Redactions\Visibility;
 use TinyBlocks\Logger\StreamLogger;
@@ -34,6 +36,20 @@ final class RedactionsTest extends TestCase
     protected function tearDown(): void
     {
         $this->logStream->close();
+    }
+
+    #[DataProvider('strategyDataProvider')]
+    public function testRedactWhenAppliedAloneThenMasks(
+        mixed $value,
+        string $field,
+        mixed $expected,
+        Redaction $redaction
+    ): void {
+        /** @When applying the strategy by itself */
+        $redacted = $redaction->redact(payload: [$field => $value]);
+
+        /** @Then the field comes back redacted */
+        self::assertSame([$field => $expected], $redacted);
     }
 
     public function testRedactWhenVisibleEdgesThenKeepsBothEnds(): void
@@ -194,6 +210,42 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('"charge":{"document":{"value":"*********00"}}', $output);
     }
 
+    public function testRedactWhenFieldNameIsHugeThenItIsStillMasked(): void
+    {
+        /** @Given a structured logger masking secrets */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(SecretRedaction::default())
+            ->build();
+
+        /** @And a field name of many characters that ends in a covered word */
+        $field = sprintf('%spassword', str_repeat('A', 65536));
+
+        /** @When logging that field */
+        $logger->info(message: 'entry.written', context: [$field => 1]);
+
+        /** @Then the value is masked */
+        self::assertStringContainsString('password":"********"}', $this->logStream->contents());
+    }
+
+    #[DataProvider('spellingDataProvider')]
+    public function testRedactWhenSecretIsSpelledInAnyWayThenMasksIt(string $field): void
+    {
+        /** @Given a structured logger masking secrets */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(SecretRedaction::default())
+            ->build();
+
+        /** @When logging that field next to an ordinary one */
+        $logger->info(message: 'entry.written', context: [$field => 'hunter2', 'plan' => 'saas']);
+
+        /** @Then the field is masked and the other one is not */
+        $template = 'data={"%s":"********","plan":"saas"}';
+
+        self::assertStringContainsString(sprintf($template, $field), $this->logStream->contents());
+    }
+
     public function testRedactWhenVisibleWordsThenMasksEachWordApart(): void
     {
         /** @Given a structured logger masking each word of a name with a fixed-width mask */
@@ -242,6 +294,53 @@ final class RedactionsTest extends TestCase
 
         /** @And values that are not text are left alone */
         self::assertStringContainsString('"attempts":3', $output);
+    }
+
+    public function testRedactWhenGlobHasNoMeaningThenItMatchesNothing(): void
+    {
+        /** @Given a structured logger masking the fields of an impossible range and of a valid name */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::masking(mask: Mask::fixed(), fields: ['x[z-a]*', '*token']))
+            ->build();
+
+        /** @When logging a field that resembles the range and the valid one */
+        $logger->info(message: 'entry.written', context: ['xz' => 'a', 'token' => 'b']);
+
+        /** @Then the valid name still protects its field */
+        self::assertStringContainsString('data={"xz":"a","token":"********"}', $this->logStream->contents());
+    }
+
+    public function testRedactWhenUrlCarriesUserInformationThenDropsIt(): void
+    {
+        /** @Given a structured logger dropping query strings */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(QueryStringRedaction::default())
+            ->build();
+
+        /** @When logging URLs with user information, encoded and not */
+        $logger->info(message: 'entry.written', context: [
+            'dsn'     => 'amqp://user:p@ss@queue:5672/orders',
+            'uri'     => 'https://user:pass@example.com/v1?page=2 and https://token@example.com',
+            'body'    => 'https:\\/\\/user:pass@example.com\\/v1',
+            'path'    => 'https://example.com/@user',
+            'contact' => '<https://example.com>,user@example.com'
+        ]);
+
+        /** @Then the host and the path survive alone */
+        self::assertStringContainsString('"dsn":"amqp://queue:5672/orders"', $this->logStream->contents());
+        self::assertStringContainsString(
+            '"uri":"https://example.com/v1? and https://example.com"',
+            $this->logStream->contents()
+        );
+        self::assertStringContainsString('"body":"https:\\\\/\\\\/example.com\\\\/v1"', $this->logStream->contents());
+
+        /** @And an at sign outside the authority is left alone */
+        self::assertStringContainsString(
+            '"path":"https://example.com/@user","contact":"<https://example.com>,user@example.com"',
+            $this->logStream->contents()
+        );
     }
 
     public function testRedactWhenAllowListThenMasksEveryFieldOutsideIt(): void
@@ -350,6 +449,24 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('data={"message":"boom","nested":{"id":"7"}}', $this->logStream->contents());
     }
 
+    public function testRedactWhenPatternExceedsItsLimitThenHidesTheText(): void
+    {
+        /** @Given a structured logger rewriting with a pattern that backtracks without end */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::replacing(pattern: '/(?:\D+|<\d+>)*[!?]/', replacement: '#'))
+            ->build();
+
+        /** @When logging text that exhausts the engine */
+        $logger->info(message: 'entry.written', context: ['message' => 'foobar foobar foobar', 'plan' => 'x!']);
+
+        /** @Then the text is not written as if it were clean */
+        self::assertStringContainsString(
+            'data={"message":"[unreadable text]","plan":"#"}',
+            $this->logStream->contents()
+        );
+    }
+
     public function testRedactWhenSeparatorsKeptThenPreservesPunctuation(): void
     {
         /** @Given a structured logger masking a postal code while keeping its separators */
@@ -405,6 +522,42 @@ final class RedactionsTest extends TestCase
         );
     }
 
+    public function testRedactWhenTextIsNotUtf8ThenThePatternStillApplies(): void
+    {
+        /** @Given a structured logger rewriting digits with a Unicode pattern */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::replacing(pattern: '/\d{11}/u', replacement: '#'))
+            ->build();
+
+        /** @When logging text in another encoding */
+        $logger->info(message: 'entry.written', context: ['message' => "caf\xE9 12345678901"]);
+
+        /** @Then the match is rewritten and the bad byte is replaced */
+        self::assertStringContainsString('data={"message":"caf? #"}', $this->logStream->contents());
+    }
+
+    #[DataProvider('globDataProvider')]
+    public function testRedactWhenGlobIsRichThenItMatchesLikeAShellPattern(
+        string $matched,
+        string $pattern,
+        string $unmatched
+    ): void {
+        /** @Given a structured logger masking the fields a pattern names */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::masking(mask: Mask::fixed(), fields: [$pattern]))
+            ->build();
+
+        /** @When logging a field that matches and one that does not */
+        $logger->info(message: 'entry.written', context: [$matched => 'a', $unmatched => 'b']);
+
+        /** @Then only the field that matches is masked */
+        $template = 'data={"%s":"********","%s":"b"}';
+
+        self::assertStringContainsString(sprintf($template, $matched, $unmatched), $this->logStream->contents());
+    }
+
     public function testRedactWhenPatternIsInvalidThenThrowsInvalidPattern(): void
     {
         /** @Then an exception describing the rejected pattern is raised */
@@ -449,6 +602,36 @@ final class RedactionsTest extends TestCase
         );
     }
 
+    public function testRedactWhenPatternIgnoresUtf8ThenOnlyTheMatchChanges(): void
+    {
+        /** @Given a structured logger rewriting digits with a pattern that reads bytes */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::replacing(pattern: '/\d{11}/', replacement: '#'))
+            ->build();
+
+        /** @When logging text in another encoding */
+        $logger->info(message: 'entry.written', context: ['message' => "caf\xE9 12345678901"]);
+
+        /** @Then the match is rewritten and the rest reaches the encoder as it was given */
+        self::assertStringContainsString("data={\"message\":\"caf\u{FFFD} #\"}", $this->logStream->contents());
+    }
+
+    public function testRedactWhenSeparatorsKeptAndTextIsNotUtf8ThenHidesIt(): void
+    {
+        /** @Given a structured logger masking a name while keeping its separators */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(GenericRedaction::masking(mask: Mask::preservingSeparators(), fields: ['name']))
+            ->build();
+
+        /** @When logging a name in another encoding */
+        $logger->info(message: 'entry.written', context: ['name' => "lo-\xFF"]);
+
+        /** @Then no letter and no unknown byte survives */
+        self::assertStringContainsString('data={"name":"**-*"}', $this->logStream->contents());
+    }
+
     public function testRedactWhenAllowListAndNullValueThenLeavesItUntouched(): void
     {
         /** @Given a structured logger allowing only the city field */
@@ -470,6 +653,39 @@ final class RedactionsTest extends TestCase
 
         self::assertStringContainsString('"city":"São Paulo","street":null', $output);
         self::assertStringContainsString('"nested":{"city":"Rio","label":"***"}', $output);
+    }
+
+    #[DataProvider('filterDataProvider')]
+    public function testRedactWhenFilterIsWrittenThenOnlyTheOperandsAreMasked(string $filter, string $expected): void
+    {
+        /** @Given a structured logger masking filter operands */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(FilterExpressionRedaction::default())
+            ->build();
+
+        /** @When logging that filter */
+        $logger->info(message: 'entry.written', context: ['filter' => $filter]);
+
+        /** @Then every operand is masked and nothing else */
+        $data = json_encode(['filter' => $expected], (JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
+        self::assertStringEndsWith(sprintf("data=%s\n", $data), $this->logStream->contents());
+    }
+
+    public function testRedactWhenFieldNameIsNotUtf8ThenThePatternStillApplies(): void
+    {
+        /** @Given a structured logger masking secrets */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(SecretRedaction::default())
+            ->build();
+
+        /** @When logging a secret under a name with a byte that is not text */
+        $logger->info(message: 'entry.written', context: ["\xFFpassword" => 'hunter2']);
+
+        /** @Then the secret is masked */
+        self::assertStringNotContainsString('hunter2', $this->logStream->contents());
     }
 
     public function testRedactWhenUrlCarriesAQueryStringThenOnlyThePathSurvives(): void
@@ -824,5 +1040,232 @@ final class RedactionsTest extends TestCase
             . '"zip":"invoices.zip","area_code":"11","city":"São Paulo"}',
             $this->logStream->contents()
         );
+    }
+
+    public static function globDataProvider(): array
+    {
+        return [
+            'one character'  => ['matched' => 'code1', 'pattern' => 'code?', 'unmatched' => 'code'],
+            'nothing after'  => ['matched' => 'step1', 'pattern' => 'step?', 'unmatched' => 'step12'],
+            'set'            => ['matched' => 'item_b', 'pattern' => 'item_[abc]', 'unmatched' => 'item_d'],
+            'range'          => ['matched' => 'line_2', 'pattern' => 'line-[1-3]', 'unmatched' => 'line_4'],
+            'negated set'    => ['matched' => 'row_c', 'pattern' => 'row_[!ab]', 'unmatched' => 'row_a'],
+            'caret set'      => ['matched' => 'row_c', 'pattern' => 'row_[^ab]', 'unmatched' => 'row_a'],
+            'named class'    => ['matched' => 'key_7', 'pattern' => 'key_[[:digit:]]', 'unmatched' => 'key_x'],
+            'bracket in set' => ['matched' => 'set]', 'pattern' => 'set[]a]', 'unmatched' => 'setb'],
+            'open bracket'   => ['matched' => 'a[bc', 'pattern' => 'a[b*', 'unmatched' => 'ab'],
+            'several stars'  => ['matched' => 'a1b2c3d', 'pattern' => 'a*b**c*d', 'unmatched' => 'a1c2b3d'],
+            'upper case set' => ['matched' => 'gradeA+', 'pattern' => 'grade_[AB]*', 'unmatched' => 'grade_c'],
+            'escaped star'   => ['matched' => 'rate*2', 'pattern' => 'rate\\**', 'unmatched' => 'rate2'],
+            'middle star'    => ['matched' => 'home_street_no', 'pattern' => 'home*no', 'unmatched' => 'home_nos'],
+            'symbols'        => ['matched' => 'a_b~(c)d', 'pattern' => 'a.b~(c)*', 'unmatched' => 'a_b~c'],
+            'caret member'   => ['matched' => 'x^', 'pattern' => 'x[a^]*', 'unmatched' => 'x-'],
+            'tilde member'   => ['matched' => 'x~', 'pattern' => 'x[~]*', 'unmatched' => 'xa'],
+            'accented one'   => ['matched' => 'xé', 'pattern' => 'x?', 'unmatched' => 'xéé'],
+            'accented none'  => ['matched' => 'xé', 'pattern' => 'x[!a]', 'unmatched' => 'xa'],
+            'dot member'     => ['matched' => 'x.y', 'pattern' => 'x[a.]y', 'unmatched' => 'xby'],
+            'space member'   => ['matched' => 'x y', 'pattern' => 'x[ a]y', 'unmatched' => 'xby'],
+            'hyphen first'   => ['matched' => 'x-y', 'pattern' => 'x[-a]y', 'unmatched' => 'xby'],
+            'hyphen last'    => ['matched' => 'x-y', 'pattern' => 'x[a-]y', 'unmatched' => 'xby'],
+            'only the start' => ['matched' => 'code_name', 'pattern' => 'code*', 'unmatched' => 'postal_code']
+        ];
+    }
+
+    public static function filterDataProvider(): array
+    {
+        return [
+            'double quotes' => [
+                'filter'   => 'name=="Smith, John";plan==saas',
+                'expected' => 'name==********;plan==********'
+            ],
+            'single quotes' => [
+                'filter'   => 'name==\'John Smith\',plan==saas',
+                'expected' => 'name==********,plan==********'
+            ],
+            'escaped quote' => [
+                'filter'   => 'name=="a\\"b; c";plan==saas',
+                'expected' => 'name==********;plan==********'
+            ],
+            'escaped single quote' => [
+                'filter'   => 'name==\'a\\\'b c\';plan==saas',
+                'expected' => 'name==********;plan==********'
+            ],
+            'quote left open' => [
+                'filter'   => 'name=="John Smi',
+                'expected' => 'name==********'
+            ],
+            'single quote left open' => [
+                'filter'   => 'name==\'John Smi',
+                'expected' => 'name==********'
+            ],
+            'backslash at the end' => [
+                'filter'   => 'name=="John Smi\\',
+                'expected' => 'name==********'
+            ],
+            'text after quotes' => [
+                'filter'   => 'name=="John"son;plan==saas',
+                'expected' => 'name==********;plan==********'
+            ],
+            'quotes in a list' => [
+                'filter'   => 'id=in=(\'a)b\', "c,d)",7);plan==saas',
+                'expected' => 'id=in=********;plan==********'
+            ],
+            'text after quotes in a list' => [
+                'filter'   => 'id=in=("a"b,7);plan==saas',
+                'expected' => 'id=in=********;plan==********'
+            ],
+            'apostrophe in a list' => [
+                'filter'   => 'id=in=(O\'Brien,7);plan==saas',
+                'expected' => 'id=in=********;plan==********'
+            ],
+            'list left open' => [
+                'filter'   => 'id=in=(123,456 78',
+                'expected' => 'id=in=********'
+            ],
+            'at least' => [
+                'filter'   => 'cpf>=12345678901',
+                'expected' => 'cpf>=********'
+            ],
+            'at most' => [
+                'filter'   => 'created_at<=2026-01-01T00:00:00Z',
+                'expected' => 'created_at<=********'
+            ],
+            'more than' => [
+                'filter'   => 'user.age>18;plan==saas',
+                'expected' => 'user.age>********;plan==********'
+            ],
+            'less than a quoted text' => [
+                'filter'   => 'name<"M, N"',
+                'expected' => 'name<********'
+            ],
+            'groups' => [
+                'filter'   => '((age>18;age<30),plan==saas);score>=7',
+                'expected' => '((age>********;age<********),plan==********);score>=********'
+            ],
+            'words' => [
+                'filter'   => 'age>18 and (score<=7 or plan==saas)',
+                'expected' => 'age>******** and (score<=******** or plan==********)'
+            ],
+            'upper case words' => [
+                'filter'   => 'age>18 OR score<7',
+                'expected' => 'age>******** OR score<********'
+            ],
+            'trace' => [
+                'filter'   => '#0 /app/Kernel.php(42): Error->handle(Object(Request), Object(Handler))',
+                'expected' => '#0 /app/Kernel.php(42): Error->handle(Object(Request), Object(Handler))'
+            ],
+            'arrow alone' => [
+                'filter'   => 'ErrorMiddleware->process',
+                'expected' => 'ErrorMiddleware->process'
+            ],
+            'markup' => [
+                'filter'   => 'Total<br>of <b>items</b>&nbsp;sum<i>',
+                'expected' => 'Total<br>of <b>items</b>&nbsp;sum<i>'
+            ],
+            'generic' => [
+                'filter'   => 'List<int>',
+                'expected' => 'List<int>'
+            ],
+            'prose' => [
+                'filter'   => 'a > b, c>d',
+                'expected' => 'a > b, c>d'
+            ],
+            'array' => [
+                'filter'   => 'key=>value,other=>thing',
+                'expected' => 'key=>value,other=>thing'
+            ]
+        ];
+    }
+
+    public static function spellingDataProvider(): array
+    {
+        return [
+            'apikey'              => ['field' => 'apikey'],
+            'api-key'             => ['field' => 'api-key'],
+            'api.key'             => ['field' => 'api.key'],
+            'API KEY'             => ['field' => 'API KEY'],
+            'API_KEY'             => ['field' => 'API_KEY'],
+            'X-Api-Key'           => ['field' => 'X-Api-Key'],
+            'XApiKey'             => ['field' => 'XApiKey'],
+            'Cookie'              => ['field' => 'Cookie'],
+            'Set-Cookie'          => ['field' => 'Set-Cookie'],
+            'passwd'              => ['field' => 'passwd'],
+            'DB_PASSWD'           => ['field' => 'DB_PASSWD'],
+            'PASSWORD'            => ['field' => 'PASSWORD'],
+            'private-key'         => ['field' => 'private-key'],
+            'PrivateKey'          => ['field' => 'PrivateKey'],
+            'privatekey'          => ['field' => 'privatekey'],
+            'passphrase'          => ['field' => 'passphrase'],
+            'ssh_passphrase'      => ['field' => 'ssh_passphrase'],
+            'Proxy-Authorization' => ['field' => 'Proxy-Authorization'],
+            'clientCredentials'   => ['field' => 'clientCredentials'],
+            'toKen'               => ['field' => 'toKen']
+        ];
+    }
+
+    public static function strategyDataProvider(): array
+    {
+        return [
+            'name'             => [
+                'value'     => 'Maria',
+                'field'     => 'name',
+                'expected'  => 'Ma***',
+                'redaction' => NameRedaction::default()
+            ],
+            'email'            => [
+                'value'     => 'john@example.com',
+                'field'     => 'email',
+                'expected'  => 'jo**@example.com',
+                'redaction' => EmailRedaction::default()
+            ],
+            'phone'            => [
+                'value'     => '11999887766',
+                'field'     => 'phone',
+                'expected'  => '*******7766',
+                'redaction' => PhoneRedaction::default()
+            ],
+            'secret'           => [
+                'value'     => ['token' => 'abc'],
+                'field'     => 'user',
+                'expected'  => ['token' => '********'],
+                'redaction' => SecretRedaction::default()
+            ],
+            'document'         => [
+                'value'     => '12345678900',
+                'field'     => 'document',
+                'expected'  => '*********00',
+                'redaction' => DocumentRedaction::default()
+            ],
+            'birth date'       => [
+                'value'     => '1990-05-17',
+                'field'     => 'birth_date',
+                'expected'  => '1990-**-**',
+                'redaction' => BirthDateRedaction::default()
+            ],
+            'postal code'      => [
+                'value'     => '01310-100',
+                'field'     => 'postal_code',
+                'expected'  => '013**-***',
+                'redaction' => PostalCodeRedaction::default()
+            ],
+            'query string'     => [
+                'value'     => '/v1/clients?document=1',
+                'field'     => 'uri',
+                'expected'  => '/v1/clients?',
+                'redaction' => QueryStringRedaction::default()
+            ],
+            'query parameters' => [
+                'value'     => ['document' => '1'],
+                'field'     => 'query_parameters',
+                'expected'  => ['document' => '********'],
+                'redaction' => QueryParametersRedaction::default()
+            ],
+            'filter'           => [
+                'value'     => 'status==ACTIVE',
+                'field'     => 'filter',
+                'expected'  => 'status==********',
+                'redaction' => FilterExpressionRedaction::default()
+            ]
+        ];
     }
 }
