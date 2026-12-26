@@ -63,7 +63,7 @@ final readonly class StreamLogger implements Logger
     /**
      * Writes a log entry to the stream when its severity reaches the configured minimum level.
      *
-     * @param mixed $level The severity, as received by the PSR-3 contract.
+     * @param mixed $level The severity, as a {@see LogLevel} or as text in any letter case.
      * @param string|Stringable $message The message key identifying the event.
      * @param array<string, mixed> $context The context data carried by the entry.
      * @throws UnknownLogLevel If the level is outside the supported PSR-3 set.

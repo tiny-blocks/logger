@@ -32,6 +32,20 @@ final class TelemetryLoggerTest extends TestCase
         $this->logStream->close();
     }
 
+    public function testLogWhenLevelIsALogLevelThenWritesIt(): void
+    {
+        /** @Given a telemetry logger */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->build();
+
+        /** @When logging through the PSR-3 entry point with a case of the enum */
+        $logger->log(LogLevel::CRITICAL, 'stock.empty');
+
+        /** @Then the entry carries that level */
+        self::assertStringContainsString('level=CRITICAL key=stock.empty', $this->logStream->contents());
+    }
+
     public function testMetricWhenWrittenThenTheLineIsTheRecordAlone(): void
     {
         /** @Given a telemetry logger writing to a stream */

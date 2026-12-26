@@ -95,14 +95,16 @@ the same imports and the same `$logger`.
 #### Levels
 
 There is one method for each PSR-3 level: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, and
-`emergency`. `log` takes the level as text, in any letter case.
+`emergency`. `log` takes the level as a `LogLevel`, or as text in any letter case.
 
 ```php
 $logger->warning(message: 'stock.low');                  # level=WARNING key=stock.low data=[]
+$logger->log(LogLevel::NOTICE, 'stock.counted');         # level=NOTICE key=stock.counted data=[]
 $logger->log('critical', 'stock.empty', ['sku' => 'A']); # level=CRITICAL key=stock.empty data={"sku":"A"}
 ```
 
-Raises `TinyBlocks\Logger\Exceptions\UnknownLogLevel` when the level passed to `log` is not a PSR-3 one.
+Raises `TinyBlocks\Logger\Exceptions\UnknownLogLevel`, a `Psr\Log\InvalidArgumentException`, when `log` receives any
+other value.
 
 #### Message and context
 
@@ -178,7 +180,7 @@ LogLevel::CRITICAL->isAtLeast(threshold: LogLevel::WARNING); # true
 LogLevel::DEBUG->severity();                                 # 0, up to 7 for EMERGENCY
 ```
 
-`fromPsrLevel` raises `UnknownLogLevel` when the text is not a PSR-3 level.
+`fromPsrLevel` takes the same values as [log](#levels), and raises the same exception.
 
 #### withTemplate
 
