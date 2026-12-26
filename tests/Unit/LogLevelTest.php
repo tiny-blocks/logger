@@ -6,6 +6,11 @@ namespace Test\TinyBlocks\Logger\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\InvalidArgumentException;
+use stdClass;
+use Stringable;
+use Test\TinyBlocks\Logger\Models\Channel;
+use Test\TinyBlocks\Logger\Models\Plan;
 use TinyBlocks\Logger\LogLevel;
 use TinyBlocks\Logger\StreamLogger;
 
@@ -21,6 +26,19 @@ final class LogLevelTest extends TestCase
     protected function tearDown(): void
     {
         $this->logStream->close();
+    }
+
+    #[DataProvider('writtenLevels')]
+    public function testLogWhenLevelIsALogLevelThenWritesIt(LogLevel $level, string $written): void
+    {
+        /** @Given a structured logger that discards nothing */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @When logging through the PSR-3 entry point with a case of the enum */
+        $logger->log($level, 'order.reviewed');
+
+        /** @Then the entry carries that level */
+        self::assertStringContainsString($written, $this->logStream->contents());
     }
 
     public function testLogWhenAtMinimumLevelThenWritesTheEntry(): void
@@ -116,6 +134,70 @@ final class LogLevelTest extends TestCase
 
         /** @Then the level misses the threshold */
         self::assertFalse($reaches);
+    }
+
+    public function testLogWhenLevelIsStringableThenResolvesTheLevel(): void
+    {
+        /** @Given a level that is an object with a text */
+        $level = new class implements Stringable {
+            public function __toString(): string
+            {
+                return 'alert';
+            }
+        };
+
+        /** @And a structured logger */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @When logging through the PSR-3 entry point with that level */
+        $logger->log($level, 'order.reviewed');
+
+        /** @Then the text of the object is resolved */
+        self::assertStringContainsString('level=ALERT', $this->logStream->contents());
+    }
+
+    #[DataProvider('unsupportedLevels')]
+    public function testLogWhenLevelIsUnsupportedThenUnknownLogLevel(mixed $level, string $message): void
+    {
+        /** @Given a structured logger */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @Then an error that PSR-3 callers can catch describes the level */
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        /** @When logging through the PSR-3 entry point with that level */
+        $logger->log($level, 'order.reviewed');
+    }
+
+    public static function writtenLevels(): array
+    {
+        return [
+            'debug'     => [LogLevel::DEBUG, 'level=DEBUG key=order.reviewed'],
+            'info'      => [LogLevel::INFO, 'level=INFO key=order.reviewed'],
+            'notice'    => [LogLevel::NOTICE, 'level=NOTICE key=order.reviewed'],
+            'warning'   => [LogLevel::WARNING, 'level=WARNING key=order.reviewed'],
+            'error'     => [LogLevel::ERROR, 'level=ERROR key=order.reviewed'],
+            'critical'  => [LogLevel::CRITICAL, 'level=CRITICAL key=order.reviewed'],
+            'alert'     => [LogLevel::ALERT, 'level=ALERT key=order.reviewed'],
+            'emergency' => [LogLevel::EMERGENCY, 'level=EMERGENCY key=order.reviewed']
+        ];
+    }
+
+    public static function unsupportedLevels(): array
+    {
+        return [
+            'null'             => [null, 'Unknown log level: [null].'],
+            'array'            => [['info'], 'Unknown log level: [array].'],
+            'float'            => [NAN, 'Unknown log level: [float].'],
+            'number'           => [200, 'Unknown log level: 200.'],
+            'object'           => [new stdClass(), 'Unknown log level: [stdClass].'],
+            'boolean'          => [true, 'Unknown log level: [bool].'],
+            'resource'         => [fopen('php://memory', 'rb'), 'Unknown log level: [resource (stream)].'],
+            'unknown text'     => ['verbose', 'Unknown log level: verbose.'],
+            'backed enum case' => [Plan::SAAS, 'Unknown log level: [Test\\TinyBlocks\\Logger\\Models\\Plan].'],
+            'pure enum case'   => [Channel::EMAIL, 'Unknown log level: [Test\\TinyBlocks\\Logger\\Models\\Channel].']
+        ];
     }
 
     public static function levelsWithSeverity(): array

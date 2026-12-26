@@ -5,10 +5,6 @@ parameters:
         - tests
     tmpDir: reports/phpstan
     ignoreErrors:
-        # PSR-3 LoggerInterface::log() types $level as mixed; the library casts it to string at that
-        # boundary to resolve the log level. The mixed origin is the PSR contract, not the library.
-        - identifier: cast.string
-          path: src/LogLevel.php
         # Internal collaborators and private factory constructors carry plain array shapes. Native PHP
         # cannot annotate the value type, and PHPDoc is prohibited on Internal types and constructors.
         - identifier: missingType.iterableValue

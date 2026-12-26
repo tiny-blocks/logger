@@ -8,9 +8,32 @@ use PHPUnit\Framework\TestCase;
 use TinyBlocks\Logger\Correlation;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
 use TinyBlocks\Logger\InMemoryLogger;
+use TinyBlocks\Logger\LogLevel;
 
 final class InMemoryLoggerTest extends TestCase
 {
+    public function testLogWhenLevelIsALogLevelThenKeepsIt(): void
+    {
+        /** @Given an in-memory logger */
+        $logger = InMemoryLogger::create();
+
+        /** @When logging through the PSR-3 entry point with a case of the enum */
+        $logger->log(LogLevel::CRITICAL, 'stock.empty');
+
+        /** @Then the entry keeps that level */
+        self::assertSame(
+            [
+                [
+                    'key'         => 'stock.empty',
+                    'level'       => 'CRITICAL',
+                    'payload'     => [],
+                    'correlation' => null
+                ]
+            ],
+            $logger->entries()->toArray()
+        );
+    }
+
     public function testEntriesWhenNothingLoggedThenHoldsNoEntry(): void
     {
         /** @Given an in-memory logger */
