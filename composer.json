@@ -5,13 +5,18 @@
     "type": "library",
     "keywords": [
         "emf",
+        "php",
         "psr-3",
         "logger",
-        "metrics",
         "logging",
+        "metrics",
         "redaction",
         "cloudwatch",
-        "tiny-blocks"
+        "open-source",
+        "tiny-blocks",
+        "observability",
+        "correlation-id",
+        "structured-logging"
     ],
     "authors": [
         {
