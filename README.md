@@ -5,24 +5,42 @@
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
-    + [Writing logs](#writing-logs)
-    + [Correlating entries](#correlating-entries)
-    + [Setting a minimum level](#setting-a-minimum-level)
-    + [Logging exceptions and objects](#logging-exceptions-and-objects)
-    + [Redacting sensitive data](#redacting-sensitive-data)
-        - [Redactions by kind of data](#redactions-by-kind-of-data)
-        - [How fields are matched](#how-fields-are-matched)
-        - [URLs, query parameters, and filters](#urls-query-parameters-and-filters)
-        - [Masking any field](#masking-any-field)
-        - [Allowing, removing, and rewriting](#allowing-removing-and-rewriting)
-        - [Limiting a redaction to one branch](#limiting-a-redaction-to-one-branch)
-        - [Writing a redaction](#writing-a-redaction)
-    + [Changing the template](#changing-the-template)
-    + [Publishing metrics](#publishing-metrics)
-        - [Fields, dimensions, and units](#fields-dimensions-and-units)
+    + [Logging](#logging)
+        - [Levels](#levels)
+        - [Message and context](#message-and-context)
+        - [Exceptions in the context](#exceptions-in-the-context)
+        - [Objects and other values](#objects-and-other-values)
+    + [Configuring](#configuring)
+        - [withComponent](#withcomponent)
+        - [withStream](#withstream)
+        - [withMinimumLevel](#withminimumlevel)
+        - [withTemplate](#withtemplate)
+        - [withRedactions](#withredactions)
+    + [Correlating](#correlating)
+        - [withCorrelation](#withcorrelation)
+        - [Correlation id in the context](#correlation-id-in-the-context)
+    + [Redacting](#redacting)
+        - [Field names](#field-names)
+        - [Personal data](#personal-data)
+        - [SecretRedaction](#secretredaction)
+        - [QueryStringRedaction](#querystringredaction)
+        - [QueryParametersRedaction](#queryparametersredaction)
+        - [FilterExpressionRedaction](#filterexpressionredaction)
+    + [Generic redactions](#generic-redactions)
+        - [masking](#masking)
+        - [keeping](#keeping)
+        - [removing](#removing)
+        - [replacing](#replacing)
+        - [under](#under)
+        - [Custom redactions](#custom-redactions)
+    + [Metrics](#metrics)
+        - [metric](#metric)
+        - [Name, value, and unit](#name-value-and-unit)
+        - [withField and withDimension](#withfield-and-withdimension)
         - [Refused dimensions](#refused-dimensions)
         - [Other metric backends](#other-metric-backends)
     + [Testing](#testing)
+        - [InMemoryLogger](#inmemorylogger)
 * [FAQ](#faq)
 * [License](#license)
 * [Contributing](#contributing)
@@ -30,8 +48,8 @@
 ## Overview
 
 A [PSR-3](https://www.php-fig.org/psr/psr-3/) logger that writes one structured line per entry, with the time, the
-component, the correlation id, the level, a key, and the data as JSON. It can mask passwords, documents, emails, and
-other sensitive data before the line is written, and publish metrics on the same stream.
+component, the correlation id, the level, a key, and the data as JSON. It masks passwords, documents, emails, and other
+sensitive data before the line is written, and publishes metrics on the same stream.
 
 It writes to a stream, `STDERR` by default, and leaves storage, rotation, and delivery to the platform that collects the
 output.
@@ -44,41 +62,8 @@ composer require tiny-blocks/logger
 
 ## How to use
 
-### Writing logs
-
-Use a short and fixed key as the message, and put what varies in the context. All the PSR-3 levels are available:
-`debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, and `emergency`.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'order-service')
-    ->build();
-
-$logger->info(message: 'order.placed', context: ['orderId' => 42]);
-# 2026-02-21T16:00:00+00:00 component=order-service correlation_id= level=INFO key=order.placed data={"orderId":42}
-```
-
-| Builder method                    | Default              | Sets                                                              |
-|-----------------------------------|----------------------|-------------------------------------------------------------------|
-| `withStream(stream:)`             | `STDERR`             | The open stream that receives the lines.                          |
-| `withTemplate(template:)`         | The line shown above | The [format of the line](#changing-the-template).                 |
-| `withComponent(component:)`       | Empty                | The name of the system that logs.                                 |
-| `withRedactions(...)`             | None                 | The [redactions](#redacting-sensitive-data), added to the others. |
-| `withCorrelation(correlation:)`   | None                 | The [correlation id](#correlating-entries).                       |
-| `withMinimumLevel(minimumLevel:)` | `LogLevel::DEBUG`    | The [lowest level](#setting-a-minimum-level) that is written.     |
-
-Placeholders such as `{id}` in the message are not replaced.
-
-### Correlating entries
-
-A correlation id connects the entries of one request. `withCorrelation` returns a new logger, and the original one stays
-as it was. It is also available on the builder.
+`StreamLogger` implements the `Logger` interface, which is the PSR-3 `LoggerInterface` plus `withCorrelation`. Depend on
+one of the two interfaces, so that a test can replace the logger.
 
 ```php
 <?php
@@ -86,67 +71,163 @@ as it was. It is also available on the builder.
 declare(strict_types=1);
 
 use TinyBlocks\Logger\Correlation;
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()->withComponent(component: 'payment-service')->build();
-
-$correlated = $logger->withCorrelation(correlation: Correlation::from(correlationId: 'req-1'));
-
-$correlated->info(message: 'payment.started');
-# 2026-02-21T16:00:00+00:00 component=payment-service correlation_id=req-1 level=INFO key=payment.started data=[]
-```
-
-Without a correlation, a text under the `correlation_id` key of the context fills the column.
-[tiny-blocks/http-correlation-id](https://github.com/tiny-blocks/http-correlation-id) logs with that key.
-
-### Setting a minimum level
-
-Entries below the minimum level are discarded.
-
-```php
-<?php
-
-declare(strict_types=1);
-
 use TinyBlocks\Logger\LogLevel;
+use TinyBlocks\Logger\Redactions\SecretRedaction;
 use TinyBlocks\Logger\StreamLogger;
 
-$logger = StreamLogger::builder()->withMinimumLevel(minimumLevel: LogLevel::WARNING)->build();
+$logger = StreamLogger::builder()
+    ->withComponent(component: 'order-service')
+    ->withRedactions(SecretRedaction::default())
+    ->withCorrelation(correlation: Correlation::from(correlationId: 'req-1'))
+    ->withMinimumLevel(minimumLevel: LogLevel::INFO)
+    ->build();
 
-$logger->info(message: 'order.placed'); # Discarded.
-$logger->warning(message: 'stock.low'); # Written.
-
-LogLevel::CRITICAL->isAtLeast(threshold: LogLevel::WARNING); # true
+$logger->info(message: 'order.placed', context: ['orderId' => 42, 'accessToken' => 'eyJhbGciOi']);
+# 2026-02-21T16:00:00+00:00 component=order-service correlation_id=req-1 level=INFO key=order.placed
+# data={"orderId":42,"accessToken":"********"}
 ```
 
-`LogLevel::fromPsrLevel` reads a level from text, in any letter case. A level outside PSR-3 raises `UnknownLogLevel`,
-also when it is passed to `log`.
+The entry is a single line. It is broken here, and in the examples below, only to fit the page. The short examples use
+the same imports and the same `$logger`.
 
-### Logging exceptions and objects
+### Logging
 
-An exception in the context is written with its class, message, code, file, line, and up to ten exceptions in the chain.
-The stack trace and the arguments of the calls are not written.
+#### Levels
+
+There is one method for each PSR-3 level: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, and
+`emergency`. `log` takes the level as text, in any letter case.
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()->withComponent(component: 'order-service')->build();
-
-$logger->error(message: 'order.failed', context: ['exception' => new RuntimeException('Disk full.', 5)]);
-# data={"exception":{"class":"RuntimeException","message":"Disk full.","code":5,"file":"/app/order.php:11"}}
+$logger->warning(message: 'stock.low');                  # level=WARNING key=stock.low data=[]
+$logger->log('critical', 'stock.empty', ['sku' => 'A']); # level=CRITICAL key=stock.empty data={"sku":"A"}
 ```
 
-Any other object is written as `json_encode` writes it. A value that JSON cannot represent, such as `NAN` or a resource,
-is replaced by a marker like `[NAN]`, and the rest of the entry is written.
+Raises `TinyBlocks\Logger\Exceptions\UnknownLogLevel` when the level passed to `log` is not a PSR-3 one.
 
-### Redacting sensitive data
+#### Message and context
 
-Nothing is redacted by default. Give the logger one redaction for each kind of data to hide. They are applied in the
-order given.
+The message is the key of the event. Use a short and fixed one, such as `order.placed`, and put what varies in the
+context, so the entries of one event can be found together. Placeholders such as `{id}` are not replaced.
+
+**Redactions apply to the context only.** The message is written as it is, so never put sensitive data in it.
+
+#### Exceptions in the context
+
+An exception, under any key of the context, is written with its class, message, code, file, and line, followed by the
+exceptions that caused it, up to ten in all. The stack trace and the arguments of the calls are not written.
+
+```php
+$cause = new LogicException('No space left.');
+$logger->error(message: 'order.failed', context: ['exception' => new RuntimeException('Disk full.', 5, $cause)]);
+# data={"exception":{"class":"RuntimeException","message":"Disk full.","code":5,"file":"/app/order.php:20",
+# "previous":{"class":"LogicException","message":"No space left.","code":0,"file":"/app/order.php:19"}}}
+```
+
+#### Objects and other values
+
+Any other object is written as `json_encode` writes it. A value that JSON cannot represent is replaced by a marker, and
+the rest of the entry is written.
+
+| Value                                     | Written as                           |
+|-------------------------------------------|--------------------------------------|
+| A byte that is not valid UTF-8            | The Unicode replacement character.   |
+| `NAN`, `INF`, `-INF`                      | `[NAN]`, `[INF]`, `[-INF]`           |
+| A resource                                | `[resource (stream)]`                |
+| An enum case with no value                | `[Acme\Channel::EMAIL]`              |
+| An object whose `jsonSerialize()` raises  | `[Acme\Order raised LogicException]` |
+| A value that contains itself              | `[recursion]`                        |
+| A level nested deeper than 64             | `[too deep]`                         |
+| An object repeated more than 10,000 times | `[repeated too many times]`          |
+
+### Configuring
+
+The methods of the builder return a copy of it. `TelemetryLogger` has the same ones.
+
+#### withComponent
+
+Names the system that logs. It is empty when omitted.
+
+```php
+StreamLogger::builder()->withComponent(component: 'user-service')->build()->info(message: 'user.created');
+# component=user-service correlation_id= level=INFO key=user.created data=[]
+```
+
+#### withStream
+
+Sets the open stream that receives the lines. It is `STDERR` when omitted.
+
+```php
+$printer = StreamLogger::builder()->withStream(stream: fopen('php://stdout', 'wb'))->build();
+```
+
+#### withMinimumLevel
+
+Discards the entries below a level. It is `LogLevel::DEBUG` when omitted, which writes everything.
+
+```php
+$quiet = StreamLogger::builder()->withMinimumLevel(minimumLevel: LogLevel::WARNING)->build();
+$quiet->info(message: 'order.placed'); # Discarded.
+$quiet->warning(message: 'stock.low'); # Written.
+```
+
+`LogLevel` also reads a level from text and compares two of them:
+
+```php
+LogLevel::fromPsrLevel(level: 'warning');                    # LogLevel::WARNING
+LogLevel::CRITICAL->isAtLeast(threshold: LogLevel::WARNING); # true
+LogLevel::DEBUG->severity();                                 # 0, up to 7 for EMERGENCY
+```
+
+`fromPsrLevel` raises `UnknownLogLevel` when the text is not a PSR-3 level.
+
+#### withTemplate
+
+Sets the format of the line. It is a `sprintf` template with six texts, in this order: time, component, correlation id,
+level, key, and data. End it with a line break, since none is added.
+
+```php
+$custom = StreamLogger::builder()->withTemplate(template: "[%s] %s | %s | %s | %s | %s\n")->build();
+$custom->info(message: 'custom.event', context: ['value' => 42]);
+# [2026-02-21T16:00:00+00:00]  |  | INFO | custom.event | {"value":42}
+```
+
+In any template, spaces and control characters in the component, the correlation id, and the key are escaped, as in
+`\u0020`, so a value cannot imitate another part of the line.
+
+#### withRedactions
+
+Adds [redactions](#redacting) to the ones already set. They are applied in the order given. **Nothing is redacted when
+it is omitted.**
+
+### Correlating
+
+A correlation id connects the entries of one request.
+
+#### withCorrelation
+
+Returns a new logger bound to the correlation id, and leaves the original one as it is. The builder has it too.
+
+```php
+$correlated = $logger->withCorrelation(correlation: Correlation::from(correlationId: 'req-2'));
+$correlated->info(message: 'payment.started'); # correlation_id=req-2 level=INFO key=payment.started data=[]
+```
+
+#### Correlation id in the context
+
+Without a bound correlation, a text under the `correlation_id` key of the context fills the column, and stays in the
+data. A redaction of that field reaches both.
+[tiny-blocks/http-correlation-id](https://github.com/tiny-blocks/http-correlation-id) logs with that key, so its entries
+need no configuration.
+
+```php
+StreamLogger::builder()->build()->info(message: 'payment.started', context: ['correlation_id' => 'req-3']);
+# correlation_id=req-3 level=INFO key=payment.started data={"correlation_id":"req-3"}
+```
+
+### Redacting
+
+Give the logger one redaction for each kind of data to hide. The classes are in `TinyBlocks\Logger\Redactions`, and the
+short examples call `redact` directly to show the result of each one.
 
 ```php
 <?php
@@ -159,206 +240,193 @@ use TinyBlocks\Logger\Redactions\SecretRedaction;
 use TinyBlocks\Logger\StreamLogger;
 
 $logger = StreamLogger::builder()
-    ->withComponent(component: 'user-service')
     ->withRedactions(
-        SecretRedaction::default(),
         EmailRedaction::default(),
+        SecretRedaction::default(),
         DocumentRedaction::from(fields: ['cpf', 'cnpj'], visibleSuffixLength: 3)
     )
     ->build();
 
 $logger->info(message: 'user.registered', context: [
-    'cpf'         => '12345678900',
-    'email'       => 'john@example.com',
-    'accessToken' => 'eyJhbGciOi'
+    'cpf'      => '12345678900',
+    'email'    => 'john@example.com',
+    'password' => 's3cr3t'
 ]);
-# data={"cpf":"********900","email":"jo**@example.com","accessToken":"********"}
+# data={"cpf":"********900","email":"jo**@example.com","password":"********"}
 ```
 
-**Redactions apply to the context only.** The message is written as it is, so never put sensitive data in it.
+#### Field names
 
-#### Redactions by kind of data
+Every redaction that takes `fields` finds them by these rules:
 
-`default()` covers the fields below. `from(fields: [...])` covers the fields you name, with an optional number of
-visible characters.
+| Rule                                   | Example                                                                    |
+|----------------------------------------|----------------------------------------------------------------------------|
+| Any depth, in arrays and in objects.   | `email` is found in `['user' => ['email' => '...']]`.                      |
+| The spelling does not count.           | `postal_code` covers `postalCode` and `POSTAL-CODE`, but not `postalcode`. |
+| `*` stands for any text.               | `*_name` covers `client_name` and `holderName`, but not `name`.            |
+| A number is masked as text.            | `document` hides `12345678900` as it hides `'12345678900'`.                |
+| Every value of a list is masked.       | `phone` hides both values of `['phone' => ['119', '118']]`.                |
+| An object with fields is hidden whole. | `credentials` hides `['credentials' => $signIn]`.                          |
 
-| Redaction             | Default fields                | Value              | Written as         | Option of `from`      |
-|-----------------------|-------------------------------|--------------------|--------------------|-----------------------|
-| `NameRedaction`       | `name`                        | `Gustavo`          | `Gu*****`          | `visiblePrefixLength` |
-| `EmailRedaction`      | `email`                       | `john@example.com` | `jo**@example.com` | `visiblePrefixLength` |
-| `PhoneRedaction`      | `phone`                       | `+5511999887766`   | `**********7766`   | `visibleSuffixLength` |
-| `DocumentRedaction`   | `document`                    | `12345678900`      | `*********00`      | `visibleSuffixLength` |
-| `BirthDateRedaction`  | `birth*date`, `date_of_birth` | `1990-07-21`       | `1990-**-**`       | `visiblePrefixLength` |
-| `PostalCodeRedaction` | `post*code`, `zip*code`       | `01310-100`        | `013**-***`        | `visiblePrefixLength` |
-| `SecretRedaction`     | Names of credentials          | `s3cr3t`           | `********`         | `fixedMaskLength`     |
+A redaction reads the public properties of an object, or what its `jsonSerialize()` returns. A pattern covers fields
+that are added later and nobody remembers to declare.
 
-`SecretRedaction::default()` covers any field whose name contains `token`, `secret`, `cookie`, `passwd`, `password`,
-`passphrase`, `api_key`, `private_key`, `credentials`, or `authorization`. `BirthDateRedaction` keeps the first four
-characters, so pass `visiblePrefixLength: 0` for dates that do not start with the year.
-
-#### How fields are matched
-
-* A field is matched at any depth of the context, in arrays and in the public properties of objects.
-* The spelling does not count: `postal_code` also covers `postalCode`, `POSTAL-CODE`, and `postal.code`.
-* `*` stands for any text: `*_name` covers `client_name` and `holderName`, but not `name`.
-* When a matched field holds a list, every value of the list is masked. An object with several properties is hidden
-  whole.
-* **When a matched field holds an array with text keys, its values are not masked.** Only the keys inside it that match
-  are. To hide all of them, use
-  `GenericRedaction::under(parent: 'credentials', redaction: GenericRedaction::keeping(fields: []))`.
-
-#### URLs, query parameters, and filters
-
-These redactions look for sensitive data that no field name reveals.
+**When a covered field holds an array with text keys, its values are not masked.** Only the keys inside it that match
+are. To hide all of them, combine [under](#under) and [keeping](#keeping):
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\Redactions\FilterExpressionRedaction;
-use TinyBlocks\Logger\Redactions\QueryParametersRedaction;
-use TinyBlocks\Logger\Redactions\QueryStringRedaction;
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'client-gateway')
-    ->withRedactions(
-        QueryStringRedaction::default(),
-        FilterExpressionRedaction::default(),
-        QueryParametersRedaction::keeping(fields: ['sort', 'page*'])
-    )
-    ->build();
-
-$logger->info(message: 'request.received', context: ['uri' => 'https://user:pass@example.com/clients?document=123']);
-# data={"uri":"https://example.com/clients?"}
-
-$logger->info(message: 'request.received', context: ['query_parameters' => ['sort' => 'name', 'document' => '123']]);
-# data={"query_parameters":{"sort":"name","document":"********"}}
-
-$logger->info(message: 'request.received', context: ['filter' => 'status==active;document=in=(123,456)']);
-# data={"filter":"status==********;document=in=********"}
+$credentials = GenericRedaction::under(parent: 'credentials', redaction: GenericRedaction::keeping(fields: []));
+$credentials->redact(payload: ['credentials' => ['user' => 'bob']]); # ['credentials' => ['user' => '********']]
 ```
 
-| Redaction                   | Reaches                      | Hides                                                         |
-|-----------------------------|------------------------------|---------------------------------------------------------------|
-| `QueryStringRedaction`      | Every text                   | What follows a `?`, and the user and password of a URL.       |
-| `QueryParametersRedaction`  | The `query_parameters` field | Every parameter except the named ones. `default()` hides all. |
-| `FilterExpressionRedaction` | Every text                   | The value of each comparison in an RSQL or FIQL filter.       |
+#### Personal data
 
-The operators `<`, `<=`, `>`, and `>=` are covered only when the text starts with a comparison.
+Six redactions know one kind of data each. `default()` covers the usual fields, and `from(fields:)` the ones you name.
 
-#### Masking any field
-
-`GenericRedaction::masking` hides the fields you name. `Mask` decides what the hidden part looks like, and `Visibility`
-which part stays visible. Without a `Visibility`, the whole value is hidden.
+| Redaction             | Default fields                | Value              | Written as         | Visible          |
+|-----------------------|-------------------------------|--------------------|--------------------|------------------|
+| `NameRedaction`       | `name`                        | `Gustavo`          | `Gu*****`          | First 2.         |
+| `EmailRedaction`      | `email`                       | `john@example.com` | `jo**@example.com` | First 2, domain. |
+| `PhoneRedaction`      | `phone`                       | `+5511999887766`   | `**********7766`   | Last 4.          |
+| `DocumentRedaction`   | `document`                    | `12345678900`      | `*********00`      | Last 2.          |
+| `BirthDateRedaction`  | `birth*date`, `date_of_birth` | `1990-07-21`       | `1990-**-**`       | First 4.         |
+| `PostalCodeRedaction` | `post*code`, `zip*code`       | `01310-100`        | `013**-***`        | First 3.         |
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\Redactions\GenericRedaction;
-use TinyBlocks\Logger\Redactions\Mask;
-use TinyBlocks\Logger\Redactions\Visibility;
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'payment-service')
-    ->withRedactions(
-        GenericRedaction::masking(mask: Mask::fixed(), fields: ['ip', 'session_id']),
-        GenericRedaction::masking(
-            mask: Mask::proportional(),
-            fields: ['card_number'],
-            visibility: Visibility::edges(prefixLength: 4, suffixLength: 2)
-        )
-    )
-    ->build();
-
-$logger->info(message: 'payer.registered', context: ['ip' => '10.0.0.1', 'card_number' => '4111111111111111']);
-# data={"ip":"********","card_number":"4111**********11"}
+$names = NameRedaction::from(fields: ['name', '*_name'], visiblePrefixLength: 3);
+$names->redact(payload: ['firstName' => 'Gustavo']); # ['firstName' => 'Gus****']
 ```
 
-| Factory                                               | Effect                                                               |
-|-------------------------------------------------------|----------------------------------------------------------------------|
-| `Mask::fixed(length: 8)`                              | Always the same number of characters. Hides the length of the value. |
-| `Mask::proportional()`                                | One `*` for each hidden character. Reveals the length.               |
-| `Mask::preservingSeparators()`                        | As `proportional`, with spaces and punctuation kept.                 |
-| `Visibility::none()`                                  | Nothing visible.                                                     |
-| `Visibility::edges(prefixLength: 2, suffixLength: 4)` | The start, the end, or both.                                         |
-| `Visibility::words(prefixLength: 2)`                  | The same edges on each word, as in `Ada Lovelace` to `Ad* Lo******`. |
-| `Visibility::localPart(prefixLength: 2)`              | The start of an email and its domain.                                |
+The option of `from` is `visiblePrefixLength` where the start is visible, and `visibleSuffixLength` where the end is.
 
-A negative length raises `NegativeVisibleLength`.
+`BirthDateRedaction` keeps the first four characters, which are the year in `1990-07-21`. For dates that do not start
+with the year, pass `visiblePrefixLength: 0`. `PostalCodeRedaction` does not cover a field named only `zip`.
 
-#### Allowing, removing, and rewriting
+Raises `NegativeVisibleLength` when the visible length is negative.
 
-`GenericRedaction` has three other factories for data that a list of masked fields cannot cover.
+#### SecretRedaction
 
-| Factory                             | Effect                                                                             |
-|-------------------------------------|------------------------------------------------------------------------------------|
-| `keeping(fields:, mask:)`           | Masks every field except the named ones. The mask is `Mask::fixed()` when omitted. |
-| `removing(fields:)`                 | Takes the fields out of the entry.                                                 |
-| `replacing(pattern:, replacement:)` | Replaces every match of a regular expression in any text, whatever the field.      |
+Hides credentials whole, with a mask of eight characters that does not reveal the length. `default()` covers any field
+whose name contains `token`, `secret`, `cookie`, `passwd`, `password`, `passphrase`, `api_key`, `apikey`, `private_key`,
+`privatekey`, `credentials`, or `authorization`.
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\Redactions\GenericRedaction;
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'error-service')
-    ->withRedactions(
-        GenericRedaction::removing(fields: ['trace']),
-        GenericRedaction::replacing(pattern: '/\d{11}/', replacement: '[REDACTED]')
-    )
-    ->build();
-
-$logger->error(message: 'request.failed', context: [
-    'trace'  => '#0 /app/src/Handler.php(42)',
-    'reason' => 'Document 12345678901 is invalid.'
-]);
-# data={"reason":"Document [REDACTED] is invalid."}
+SecretRedaction::default()->redact(payload: ['X-Api-Key' => 'ak-1']); # ['X-Api-Key' => '********']
+SecretRedaction::from(fields: ['pin'], fixedMaskLength: 4)->redact(payload: ['pin' => '123456']); # ['pin' => '****']
 ```
 
-`replacing` does not reach numbers, only text. An invalid pattern raises `MalformedRedactionPattern` when the redaction
-is created.
+#### QueryStringRedaction
 
-#### Limiting a redaction to one branch
-
-`GenericRedaction::under` applies a redaction only inside a parent field, at any depth. Use it when the same name is
-sensitive in one place and useful in another.
+Removes what follows a `?`, and the user and password of a URL, from every text. The host and the path stay.
 
 ```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\Redactions\DocumentRedaction;
-use TinyBlocks\Logger\Redactions\GenericRedaction;
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'payment-service')
-    ->withRedactions(
-        GenericRedaction::under(parent: 'document', redaction: DocumentRedaction::from(fields: ['value'])),
-        GenericRedaction::under(parent: 'address', redaction: GenericRedaction::keeping(fields: ['city']))
-    )
-    ->build();
-
-$logger->info(message: 'payment.created', context: [
-    'address'  => ['city' => 'London', 'street' => 'Baker Street'],
-    'document' => ['type' => 'cpf', 'value' => '12345678901'],
-    'metadata' => ['value' => 'retry']
-]);
-# data={"address":{"city":"London","street":"********"},"document":{"type":"cpf","value":"*********01"},
-# "metadata":{"value":"retry"}}
+$urls = QueryStringRedaction::default();
+$urls->redact(payload: ['uri' => '/clients?document=123']);    # ['uri' => '/clients?']
+$urls->redact(payload: ['queue' => 'amqp://bob:pw@mq/jobs']); # ['queue' => 'amqp://mq/jobs']
 ```
 
-#### Writing a redaction
+#### QueryParametersRedaction
+
+Masks the values inside the `query_parameters` field, where
+[tiny-blocks/http-logging](https://github.com/tiny-blocks/http-logging) puts the query of a request. `default()` masks
+all of them, and `keeping` leaves the named ones readable.
+
+```php
+$parameters = QueryParametersRedaction::keeping(fields: ['sort', 'page*']);
+$parameters->redact(payload: ['query_parameters' => ['sort' => 'name', 'document' => '123']]);
+# ['query_parameters' => ['sort' => 'name', 'document' => '********']]
+```
+
+For parameters under another field, combine [under](#under) and [keeping](#keeping).
+
+#### FilterExpressionRedaction
+
+Masks the value of each comparison of an RSQL or FIQL filter, in every text, with its lists and quoted values. The field
+and the operator stay.
+
+```php
+$filters = FilterExpressionRedaction::default();
+$filters->redact(payload: ['filter' => 'status==active;document=in=(123,456)']);
+# ['filter' => 'status==********;document=in=********']
+```
+
+The operators `<`, `<=`, `>`, and `>=` are covered only when the text starts with a comparison, because they also appear
+in markup and in stack traces.
+
+### Generic redactions
+
+`GenericRedaction` protects data that no other redaction knows.
+
+#### masking
+
+Hides the fields you name. `mask` decides what the hidden part looks like, and `visibility` which part stays visible.
+Without a `visibility`, the whole value is hidden.
+
+```php
+$visibility = Visibility::edges(prefixLength: 4, suffixLength: 2);
+$cards = GenericRedaction::masking(mask: Mask::proportional(), fields: ['card'], visibility: $visibility);
+$cards->redact(payload: ['card' => '4111111111111111']); # ['card' => '4111**********11']
+```
+
+| Mask                           | The hidden part becomes                                              |
+|--------------------------------|----------------------------------------------------------------------|
+| `Mask::fixed(length: 8)`       | The same number of `*` for any value, so the length is not revealed. |
+| `Mask::proportional()`         | One `*` for each character.                                          |
+| `Mask::preservingSeparators()` | One `*` for each letter and digit. Spaces and punctuation stay.      |
+
+| Visibility                                            | Stays visible                          | Example           |
+|-------------------------------------------------------|----------------------------------------|-------------------|
+| `Visibility::none()`                                  | Nothing.                               | `************`    |
+| `Visibility::edges(prefixLength: 2, suffixLength: 4)` | The start, the end, or both.           | `Ad******lace`    |
+| `Visibility::words(prefixLength: 2, suffixLength: 0)` | The same, on each word.                | `Ad* Lo******`    |
+| `Visibility::localPart(prefixLength: 2)`              | The start of an email, and its domain. | `ad*@example.com` |
+
+The examples are `Ada Lovelace` and `ada@example.com` with `Mask::proportional()`. Raises `NegativeVisibleLength` when a
+length is negative.
+
+#### keeping
+
+Masks every field except the ones you name, so a field added later is hidden until it is allowed. The mask is
+`Mask::fixed()` when omitted.
+
+```php
+$address = GenericRedaction::keeping(fields: ['city'], mask: Mask::fixed(length: 3));
+$address->redact(payload: ['city' => 'London', 'street' => 'Baker Street']); # ['city' => 'London', 'street' => '***']
+```
+
+#### removing
+
+Takes the fields out of the entry. Use it when the masked value would tell nothing, such as a stack trace.
+
+```php
+GenericRedaction::removing(fields: ['trace'])->redact(payload: ['id' => 7, 'trace' => '#0 /a.php(4)']); # ['id' => 7]
+```
+
+#### replacing
+
+Replaces every match of a regular expression in any text, whatever the field. Use it for sensitive data in the middle
+of a text, such as the message of an exception. Numbers are not reached.
+
+```php
+$documents = GenericRedaction::replacing(pattern: '/\d{11}/', replacement: '[REDACTED]');
+$documents->redact(payload: ['reason' => 'Document 12345678901 is invalid.']);
+# ['reason' => 'Document [REDACTED] is invalid.']
+```
+
+Raises `MalformedRedactionPattern` when the pattern is not a valid regular expression.
+
+#### under
+
+Applies another redaction only inside a parent field, at any depth. Use it when the same name is sensitive in one place
+and useful in another.
+
+```php
+$values = GenericRedaction::under(parent: 'document', redaction: DocumentRedaction::from(fields: ['value']));
+$values->redact(payload: ['document' => ['value' => '12345678901'], 'metadata' => ['value' => 'retry']]);
+# ['document' => ['value' => '*********01'], 'metadata' => ['value' => 'retry']]
+```
+
+#### Custom redactions
 
 Implement `Redaction` for a rule of your own. It receives the whole context, with the objects as they were logged, and
 returns the array to write.
@@ -379,74 +447,23 @@ final readonly class CoordinatesRedaction implements Redaction
     }
 }
 
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'delivery-service')
-    ->withRedactions(new CoordinatesRedaction())
-    ->build();
+$logger = StreamLogger::builder()->withRedactions(new CoordinatesRedaction())->build();
 
-$logger->info(message: 'driver.moved', context: ['latitude' => 51.5237]);
-# data={"latitude":51.5}
+$logger->info(message: 'driver.moved', context: ['latitude' => 51.5237]); # data={"latitude":51.5}
 ```
 
-Pass your redaction to the logger next to the ones of the library, instead of calling them from inside it. Only the
-logger applies them to the fields of objects.
+Pass it to the logger next to the redactions of the library, instead of calling them from inside it. Only the logger
+applies them to the fields of objects.
 
-### Changing the template
+### Metrics
 
-The template is a `sprintf` format with six texts, in this order: time, component, correlation id, level, key, and data.
-End it with a line break.
+`TelemetryLogger` writes entries as `StreamLogger` does, and publishes metrics as well. The classes of a metric are in
+`TinyBlocks\Logger\Metrics`.
 
-```php
-<?php
+#### metric
 
-declare(strict_types=1);
-
-use TinyBlocks\Logger\StreamLogger;
-
-$logger = StreamLogger::builder()
-    ->withComponent(component: 'custom-service')
-    ->withTemplate(template: "[%s] %s | %s | %s | %s | %s\n")
-    ->build();
-
-$logger->info(message: 'custom.event', context: ['value' => 42]);
-# [2026-02-21T16:00:00+00:00] custom-service |  | INFO | custom.event | {"value":42}
-```
-
-Spaces and control characters in the component, the correlation id, and the key are escaped, as in `\u0020`, so a value
-cannot imitate another part of the line.
-
-### Publishing metrics
-
-`TelemetryLogger` is a logger with one more method, `metric`. It takes the format of the metric backend and has the same
-builder methods as `StreamLogger`. `EmbeddedMetricFormat` writes the Amazon CloudWatch Embedded Metric Format, which
-CloudWatch reads from the log stream, with no call to its API.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Logger\Metrics\CloudWatch\EmbeddedMetricFormat;
-use TinyBlocks\Logger\Metrics\Metric;
-use TinyBlocks\Logger\TelemetryLogger;
-
-$logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
-    ->withComponent(component: 'schedule')
-    ->build();
-
-$logger->metric(metric: Metric::of(name: 'AppointmentCreated', namespace: 'Acme/Schedule'));
-# {"component":"schedule","correlation_id":"","AppointmentCreated":1,"_aws":{"Timestamp":1771891200000,
-# "CloudWatchMetrics":[{"Namespace":"Acme/Schedule","Dimensions":[[]],"Metrics":[{"Name":"AppointmentCreated",
-# "Unit":"Count"}]}]}}
-```
-
-* Each metric is a line of its own, with the component and the correlation id of the logger. A `correlation_id` given
-  only in the context of an entry does not reach the metrics.
-* The minimum level does not affect metrics.
-
-#### Fields, dimensions, and units
-
-A metric counts one occurrence unless it has another value. Set the unit when it is not a count.
+Writes a metric in the format of a metric backend, on the same stream as the entries. `EmbeddedMetricFormat` is the
+Amazon CloudWatch Embedded Metric Format. CloudWatch reads it from the log stream, with no call to its API.
 
 ```php
 <?php
@@ -468,65 +485,108 @@ $metric = Metric::of(name: 'OfferResponseTime', namespace: 'Acme/Waitlist')
     ->withField(name: 'tenant_id', value: 'abc-123')
     ->withDimension(name: 'plan', value: 'saas');
 
+$logger->info(message: 'offer.answered');
 $logger->metric(metric: $metric);
 # {"tenant_id":"abc-123","component":"schedule","correlation_id":"","plan":"saas","OfferResponseTime":12.5,
 # "_aws":{"Timestamp":1771891200000,"CloudWatchMetrics":[{"Namespace":"Acme/Waitlist","Dimensions":[["plan"]],
 # "Metrics":[{"Name":"OfferResponseTime","Unit":"Seconds"}]}]}}
 ```
 
-* **Every distinct set of dimension values is a series that the backend bills.** Use a dimension for a few known values,
-  such as a plan, and a field for the rest, such as an identifier.
-* `MetricUnit` has `COUNT`, `SECONDS`, `BYTES`, `BITS`, `PERCENT`, and `NONE`. Half a second is `0.5` in `SECONDS`.
-* An empty name raises `BlankMetricIdentifier`. The same name for two of the metric, a field, and a dimension raises
-  `DuplicateMetricIdentifier`.
+Each metric is a line of its own, with the component and the correlation id of the logger. Bind the id with
+[withCorrelation](#withcorrelation), because one given only in the context of an entry does not reach the metrics. The
+minimum level does not affect them either.
+
+#### Name, value, and unit
+
+`Metric::of` takes the name and the namespace, and counts one occurrence. `withValue` and `withUnit` change that. The
+units are `COUNT`, `SECONDS`, `BYTES`, `BITS`, `PERCENT`, and `NONE`, with no multiples, so half a second is `0.5` in
+`SECONDS`.
+
+```php
+$metric = Metric::of(name: 'UploadSize', namespace: 'Acme/Files');            # 1 COUNT
+$metric = $metric->withUnit(unit: MetricUnit::BYTES)->withValue(value: 2048); # 2048 BYTES
+```
+
+Raises `BlankMetricIdentifier` when the name or the namespace is empty.
+
+#### withField and withDimension
+
+Both add a named value to the metric. They differ in cost:
+
+|          | Field                               | Dimension                                                       |
+|----------|-------------------------------------|-----------------------------------------------------------------|
+| Used for | Querying the record.                | Splitting the metric into series.                               |
+| Cost     | None beyond the line.               | Each distinct set of values is a series that the backend bills. |
+| Suits    | Any value, such as an identifier.   | A few known values, such as a plan.                             |
+| Value    | Text or number. Redactions mask it. | Text. Redactions refuse it.                                     |
+
+```php
+$metric = Metric::of(name: 'OfferAccepted', namespace: 'Acme/Waitlist');
+$metric = $metric->withField(name: 'tenant_id', value: 'abc-123')->withDimension(name: 'plan', value: 'saas');
+```
+
+Both raise `BlankMetricIdentifier` when the name is empty, and `DuplicateMetricIdentifier` when two of the metric, a
+field, and a dimension have the same name. `withoutFields` returns the metric without its fields.
 
 #### Refused dimensions
 
-Two kinds of dimension are refused when the metric is written. A name declared with `withUnboundedDimensions` raises
-`UnboundedDimension`, and a name covered by a redaction raises `RedactedDimension`.
+`metric` refuses two kinds of dimension:
+
+| Exception            | Raised when                                                                                                   |
+|----------------------|---------------------------------------------------------------------------------------------------------------|
+| `UnboundedDimension` | The name is declared in `withUnboundedDimensions`, because its values never stop growing.                     |
+| `RedactedDimension`  | A redaction of the logger hides the value or a part of it. Otherwise it would reach the index of the backend. |
+
+```php
+$format = EmbeddedMetricFormat::default()->withUnboundedDimensions('tenant_id', 'user_id');
+$metric = Metric::of(name: 'SignIn', namespace: 'Acme')->withDimension(name: 'tenant_id', value: 'abc-123');
+TelemetryLogger::builder(format: $format)->build()->metric(metric: $metric); # Raises UnboundedDimension.
+```
+
+Write the value with `withField` instead.
+
+#### Other metric backends
+
+Implement `MetricFormat` to write for another backend. `format` returns the array that is written as JSON.
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use TinyBlocks\Logger\Exceptions\RedactedDimension;
-use TinyBlocks\Logger\Exceptions\UnboundedDimension;
-use TinyBlocks\Logger\Metrics\CloudWatch\EmbeddedMetricFormat;
 use TinyBlocks\Logger\Metrics\Metric;
-use TinyBlocks\Logger\Redactions\DocumentRedaction;
+use TinyBlocks\Logger\Metrics\MetricFormat;
 use TinyBlocks\Logger\TelemetryLogger;
 
-$logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default()->withUnboundedDimensions('tenant_id'))
-    ->withComponent(component: 'identity')
-    ->withRedactions(DocumentRedaction::default())
-    ->build();
-
-$metric = Metric::of(name: 'SignInFailed', namespace: 'Acme/Identity');
-
-try {
-    $logger->metric(metric: $metric->withDimension(name: 'tenant_id', value: 'abc-123'));
-} catch (UnboundedDimension $exception) {
-    $exception->getMessage();
-    # The dimension <tenant_id> was declared unbounded. Emit it as a field of the same record instead.
+final readonly class PlainMetricFormat implements MetricFormat
+{
+    public function format(Metric $metric): array
+    {
+        return [
+            'name'      => $metric->name->value,
+            'unit'      => $metric->unit->value,
+            'value'     => $metric->value,
+            'namespace' => $metric->namespace->value,
+            'component' => $metric->fields['component']->value
+        ];
+    }
 }
 
-try {
-    $logger->metric(metric: $metric->withDimension(name: 'document', value: '12345678900'));
-} catch (RedactedDimension) {
-    $logger->metric(metric: $metric->withField(name: 'document', value: '12345678900')); # The field is masked.
-}
+$logger = TelemetryLogger::builder(format: new PlainMetricFormat())->withComponent(component: 'schedule')->build();
+
+$logger->metric(metric: Metric::of(name: 'AppointmentCreated', namespace: 'Acme/Schedule'));
+# {"name":"AppointmentCreated","unit":"{count}","value":1,"namespace":"Acme/Schedule","component":"schedule"}
 ```
 
-#### Other metric backends
-
-Implement `MetricFormat` to write for another backend. Its `format` method receives the `Metric`, with `name->value`,
-`namespace->value`, `value`, `unit`, `fields`, and `dimensions`, and returns the array that is written as JSON.
+`fields` and `dimensions` are keyed by name, and each item has a `name` and a `value`. The component and the correlation
+id arrive as the fields `component` and `correlation_id`.
 
 ### Testing
 
-`InMemoryLogger` keeps the entries in memory instead of writing them. The context is kept as it was logged, without
-redaction, so tests can check the original values.
+#### InMemoryLogger
+
+Keeps the entries in memory instead of writing them. The context stays as it was logged, without redaction, so a test
+checks the original values.
 
 ```php
 <?php
@@ -540,34 +600,40 @@ $logger->info(message: 'user.created', context: ['document' => '12345678900']);
 
 $entry = $logger->entries()->first();
 
-$entry->key;     # user.created
-$entry->level;   # LogLevel::INFO
-$entry->payload; # {"document":"12345678900"}
+$entry->key;         # user.created
+$entry->level;       # LogLevel::INFO
+$entry->payload;     # ['document' => '12345678900']
+$entry->correlation; # null
 ```
 
-`entries` returns `LogEntries`, a [Collection](https://github.com/tiny-blocks/collection) of `LogEntry`. Each entry also
-has its `correlation`, or `null`. Loggers created with `withCorrelation` share the same entries.
-
-Application code should depend on the `Logger` interface of the library, or on the PSR-3 `LoggerInterface`, so that the
-test can replace the logger.
+`entries` returns a [collection](https://github.com/tiny-blocks/collection) of `LogEntry`. Loggers created with
+`withCorrelation` share the same entries.
 
 ## FAQ
 
 ### 01. Why did a sensitive value reach the log with a redaction configured?
 
 The usual reasons are: the value was in the message, the name of the field is not covered, the covered field holds an
-array with text keys, or the value was inside a longer text. See [How fields are matched](#how-fields-are-matched), and
-use `GenericRedaction::replacing` for text.
+array with text keys, or the value was inside a longer text. See [Field names](#field-names), and use
+[replacing](#replacing) for text.
 
-### 02. When should a field be masked, and when removed?
+### 02. Should a field be masked, removed, or allowed?
 
-Mask it when its presence or its visible part helps the reader, such as the last digits of a document. Remove it when
-the masked value would tell nothing, such as a stack trace.
+| Choose                | When                                                                                       |
+|-----------------------|--------------------------------------------------------------------------------------------|
+| A mask                | Its presence or its visible part helps the reader, such as the last digits of a document.  |
+| [removing](#removing) | The masked value would only take space, such as a stack trace.                             |
+| [keeping](#keeping)   | You do not control which fields arrive, such as the body of a request. Name the safe ones. |
 
 ### 03. Does a masked value reveal its length?
 
 Yes, except in `SecretRedaction` and in the redactions with `Mask::fixed()`. When the length is sensitive, use
-`GenericRedaction::masking` with `Mask::fixed()`.
+[masking](#masking) with `Mask::fixed()`.
+
+### 04. Why is a metric not written inside an entry?
+
+CloudWatch reads a metric only from a line that is a JSON object, and an entry starts with the time and the component.
+The component and the correlation id on both lines tell which entries surround a metric.
 
 ## License
 
