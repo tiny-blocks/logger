@@ -30,9 +30,9 @@ final readonly class TemplateLine implements EntryLine
             $this->template,
             new DateTimeImmutable()->format(DateTimeInterface::ATOM),
             $this->component,
-            EscapedField::from(value: $correlation->toString())->toString(),
+            EscapedField::fromWord(value: $correlation->toString())->toString(),
             $level->value,
-            EscapedField::from(value: $key)->toString(),
+            EscapedField::fromSentence(value: $key)->toString(),
             EncodedPayload::from(payload: $payload)->toString()
         );
     }
@@ -41,7 +41,7 @@ final readonly class TemplateLine implements EntryLine
     {
         return new TemplateLine(
             template: $this->template,
-            component: EscapedField::from(value: $component)->toString()
+            component: EscapedField::fromWord(value: $component)->toString()
         );
     }
 }

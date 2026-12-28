@@ -582,6 +582,21 @@ final class PayloadTest extends TestCase
         self::assertStringContainsString('||a-1|INFO|entry.written|', $this->logStream->contents());
     }
 
+    #[DataProvider('sentenceProvider')]
+    public function testLogWhenKeyIsASentenceThenOnlyAnImitatedColumnIsEscaped(string $message, string $written): void
+    {
+        /** @Given a structured logger */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @When logging the sentence as the key */
+        $logger->error(message: $message);
+
+        /** @Then the key keeps its spaces, except the one that starts another column */
+        $template = ' level=ERROR key=%s data=';
+
+        self::assertStringContainsString(sprintf($template, $written), $this->logStream->contents());
+    }
+
     public function testLogWhenSerializationIsHandedOverThenTheLastValueIsWritten(): void
     {
         /** @Given a structured logger */
@@ -633,6 +648,30 @@ final class PayloadTest extends TestCase
         yield 'first after them' => ['text' => "\u{A0}nº 1 ª", 'written' => "\u{A0}nº 1 ª"];
         yield 'after a backslash' => ['text' => "\\\u{9B}", 'written' => '\\\\\u009b'];
         yield 'emoji with a joiner' => ['text' => "👩\u{200D}🚀", 'written' => "👩\u{200D}🚀"];
+    }
+
+    public static function sentenceProvider(): iterable
+    {
+        yield 'Sentence' => [
+            'message' => 'Refund refused by the provider, and the order stays paid.',
+            'written' => 'Refund refused by the provider, and the order stays paid.'
+        ];
+        yield 'Spaces at the ends' => ['message' => '  Stock is low ', 'written' => '  Stock is low '];
+        yield 'Letters with accents' => ['message' => 'Preço não informado', 'written' => 'Preço não informado'];
+        yield 'No-break space' => ['message' => "Stock is\u{A0}low", 'written' => 'Stock is\u00a0low'];
+        yield 'Equals sign between spaces' => ['message' => 'Total = 10', 'written' => 'Total = 10'];
+        yield 'Imitated column after a byte outside UTF-8' => [
+            'message' => "Order\xE9 \xE9data=1",
+            'written' => 'Order?\u0020?data=1'
+        ];
+        yield 'Imitated column' => [
+            'message' => 'Order placed data={"total":0}',
+            'written' => 'Order placed\u0020data={"total":0}'
+        ];
+        yield 'Imitated columns after two spaces' => [
+            'message' => 'Order placed  level=INFO key=x',
+            'written' => 'Order placed \u0020level=INFO\u0020key=x'
+        ];
     }
 
     public static function identifierDataProvider(): array
