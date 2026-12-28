@@ -7,6 +7,7 @@ namespace Test\TinyBlocks\Logger\Unit;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TinyBlocks\Logger\Exceptions\MalformedRedactionPattern;
+use TinyBlocks\Logger\Exceptions\NegativeMaskLength;
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
 use TinyBlocks\Logger\Redactions\BirthDateRedaction;
 use TinyBlocks\Logger\Redactions\DocumentRedaction;
@@ -46,7 +47,7 @@ final class RedactionsTest extends TestCase
         Redaction $redaction
     ): void {
         /** @When applying the strategy by itself */
-        $redacted = $redaction->redact(payload: [$field => $value]);
+        $redacted = $redaction->redact([$field => $value]);
 
         /** @Then the field comes back redacted */
         self::assertSame([$field => $expected], $redacted);
@@ -114,6 +115,19 @@ final class RedactionsTest extends TestCase
 
         /** @Then the numeric document is masked as text and the unrelated number is preserved */
         self::assertStringContainsString('data={"document":"*********00","amount":100}', $this->logStream->contents());
+    }
+
+    #[DataProvider('secretNameDataProvider')]
+    public function testRedactWhenFieldIsNamedAsASecretThenMasksIt(string $field): void
+    {
+        /** @Given the common secrets redaction */
+        $redaction = SecretRedaction::default();
+
+        /** @When redacting a field with a name secrets travel under */
+        $redacted = $redaction->redact(payload: [$field => 'value']);
+
+        /** @Then the value is masked */
+        self::assertSame([$field => '********'], $redacted);
     }
 
     public function testRedactWhenListOfValuesThenMasksEachElement(): void
@@ -296,6 +310,19 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('"attempts":3', $output);
     }
 
+    #[DataProvider('ordinaryNameDataProvider')]
+    public function testRedactWhenFieldOnlyResemblesASecretThenKeepsIt(string $field): void
+    {
+        /** @Given the common secrets redaction */
+        $redaction = SecretRedaction::default();
+
+        /** @When redacting a field with a name close to the one of a secret */
+        $redacted = $redaction->redact(payload: [$field => 'value']);
+
+        /** @Then the value stays readable */
+        self::assertSame([$field => 'value'], $redacted);
+    }
+
     public function testRedactWhenGlobHasNoMeaningThenItMatchesNothing(): void
     {
         /** @Given a structured logger masking the fields of an impossible range and of a valid name */
@@ -309,6 +336,18 @@ final class RedactionsTest extends TestCase
 
         /** @Then the valid name still protects its field */
         self::assertStringContainsString('data={"xz":"a","token":"********"}', $this->logStream->contents());
+    }
+
+    public function testRedactWhenMaskIsEmptyThenTheValueLeavesNoTrace(): void
+    {
+        /** @Given a secrets redaction with a mask of no characters */
+        $redaction = SecretRedaction::from(fields: ['pin'], fixedMaskLength: 0);
+
+        /** @When redacting a covered field */
+        $redacted = $redaction->redact(payload: ['pin' => '1234']);
+
+        /** @Then nothing takes the place of the value */
+        self::assertSame(['pin' => ''], $redacted);
     }
 
     public function testRedactWhenUrlCarriesUserInformationThenDropsIt(): void
@@ -370,6 +409,22 @@ final class RedactionsTest extends TestCase
 
         /** @And fields outside the scope are untouched */
         self::assertStringContainsString('"name":"Maria"', $output);
+    }
+
+    public function testRedactWhenPatternIsSerializedThenItStillApplies(): void
+    {
+        /** @Given a redaction that rewrites text */
+        $redaction = GenericRedaction::replacing(pattern: '/\d+/', replacement: '#');
+
+        /** @When serializing it and reading it back */
+        $restored = unserialize(serialize($redaction));
+
+        /** @Then it rewrites the text and leaves a number as it is */
+        self::assertInstanceOf(GenericRedaction::class, $restored);
+        self::assertSame(
+            ['message' => 'order #', 'attempt' => 2],
+            $restored->redact(payload: ['message' => 'order 42', 'attempt' => 2])
+        );
     }
 
     public function testRedactWhenScopeHoldsScalarThenLeavesItUntouched(): void
@@ -501,6 +556,18 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('"coordinates":"S 2*° **"', $output);
     }
 
+    public function testRedactWhenCredentialsAreNamedThenMasksTheWholeMap(): void
+    {
+        /** @Given a secrets redaction told to cover the credentials */
+        $redaction = SecretRedaction::from(fields: ['credentials']);
+
+        /** @When redacting credentials that carry a user */
+        $redacted = $redaction->redact(payload: ['credentials' => ['user' => 'ana', 'pin' => 1234]]);
+
+        /** @Then every value below them is masked */
+        self::assertSame(['credentials' => ['user' => '********', 'pin' => '********']], $redacted);
+    }
+
     public function testRedactWhenMapOfValuesThenDescendsInsteadOfMasking(): void
     {
         /** @Given a structured logger with document redaction */
@@ -522,6 +589,22 @@ final class RedactionsTest extends TestCase
         );
     }
 
+    #[DataProvider('secretMapDataProvider')]
+    public function testRedactWhenSecretHoldsAMapThenMasksEveryValueBelow(
+        string $field,
+        array $secret,
+        array $expected
+    ): void {
+        /** @Given the common secrets redaction */
+        $redaction = SecretRedaction::default();
+
+        /** @When redacting a secret field that groups several values */
+        $redacted = $redaction->redact(payload: ['id' => 7, $field => $secret]);
+
+        /** @Then every value below it is masked and the keys stay */
+        self::assertSame(['id' => 7, $field => $expected], $redacted);
+    }
+
     public function testRedactWhenTextIsNotUtf8ThenThePatternStillApplies(): void
     {
         /** @Given a structured logger rewriting digits with a Unicode pattern */
@@ -535,6 +618,19 @@ final class RedactionsTest extends TestCase
 
         /** @Then the match is rewritten and the bad byte is replaced */
         self::assertStringContainsString('data={"message":"caf? #"}', $this->logStream->contents());
+    }
+
+    #[DataProvider('allowedListDataProvider')]
+    public function testRedactWhenAllowedFieldHoldsAListThenKeepsItsValues(array $tags, array $expected): void
+    {
+        /** @Given an allow list of one field */
+        $redaction = GenericRedaction::keeping(fields: ['tags'], mask: Mask::fixed(length: 3));
+
+        /** @When redacting a payload where that field holds a list */
+        $redacted = $redaction->redact(payload: ['tags' => $tags, 'cpf' => ['1', '2']]);
+
+        /** @Then its values stay readable, and a text key still needs a name of its own */
+        self::assertSame(['tags' => $expected, 'cpf' => ['***', '***']], $redacted);
     }
 
     #[DataProvider('globDataProvider')]
@@ -655,6 +751,29 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('"nested":{"city":"Rio","label":"***"}', $output);
     }
 
+    #[DataProvider('combiningMarksDataProvider')]
+    public function testRedactWhenSeparatorsKeptAndTextHasMarksThenHidesThem(string $name, string $expected): void
+    {
+        /** @Given a redaction masking a name while keeping its separators */
+        $redaction = GenericRedaction::masking(mask: Mask::preservingSeparators(), fields: ['name']);
+
+        /** @When redacting a name written with combining marks */
+        $redacted = $redaction->redact(payload: ['name' => $name]);
+
+        /** @Then no mark is left readable */
+        self::assertSame(['name' => $expected], $redacted);
+    }
+
+    public function testFixedWhenLengthIsNegativeThenThrowsNegativeMaskLength(): void
+    {
+        /** @Then an exception indicating that the length of a mask cannot be negative should be thrown */
+        $this->expectException(NegativeMaskLength::class);
+        $this->expectExceptionMessage('Mask length cannot be negative, got -1.');
+
+        /** @When creating a fixed mask with a negative length */
+        Mask::fixed(length: -1);
+    }
+
     #[DataProvider('filterDataProvider')]
     public function testRedactWhenFilterIsWrittenThenOnlyTheOperandsAreMasked(string $filter, string $expected): void
     {
@@ -671,6 +790,19 @@ final class RedactionsTest extends TestCase
         $data = json_encode(['filter' => $expected], (JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 
         self::assertStringEndsWith(sprintf("data=%s\n", $data), $this->logStream->contents());
+    }
+
+    #[DataProvider('severalAtSignsDataProvider')]
+    public function testRedactWhenEmailHasSeveralAtSignsThenTheLastDomainStays(string $email, string $expected): void
+    {
+        /** @Given an email redaction */
+        $redaction = EmailRedaction::default();
+
+        /** @When redacting a value with more than one at sign */
+        $redacted = $redaction->redact(payload: ['email' => $email]);
+
+        /** @Then everything before the last of them is treated as the address */
+        self::assertSame(['email' => $expected], $redacted);
     }
 
     public function testRedactWhenFieldNameIsNotUtf8ThenThePatternStillApplies(): void
@@ -750,6 +882,18 @@ final class RedactionsTest extends TestCase
         self::assertStringContainsString('data={"name":"******o ****e"}', $this->logStream->contents());
     }
 
+    public function testRedactWhenAllowedQueryParameterRepeatsThenKeepsEveryValue(): void
+    {
+        /** @Given a redaction keeping one query parameter */
+        $redaction = QueryParametersRedaction::keeping(fields: ['sort']);
+
+        /** @When redacting a query that sends two parameters more than once */
+        $redacted = $redaction->redact(payload: ['query_parameters' => ['sort' => ['name', 'date'], 'id' => ['7']]]);
+
+        /** @Then every value of the allowed one is kept */
+        self::assertSame(['query_parameters' => ['sort' => ['name', 'date'], 'id' => ['********']]], $redacted);
+    }
+
     public function testRedactWhenBirthDateWindowIsGivenThenItOverridesTheDefault(): void
     {
         /** @Given a structured logger hiding the year as well */
@@ -764,6 +908,22 @@ final class RedactionsTest extends TestCase
 
         /** @Then nothing of the date survives but its shape, and not the year the default would keep */
         self::assertStringContainsString('data={"birth_date":"****-**-**"}', $this->logStream->contents());
+    }
+
+    public function testRedactWhenVisibleWordsAndTextIsNotUtf8ThenKeepsTheirStart(): void
+    {
+        /** @Given a redaction leaving the start of each word visible */
+        $redaction = GenericRedaction::masking(
+            mask: Mask::proportional(),
+            fields: ['name'],
+            visibility: Visibility::words(prefixLength: 2)
+        );
+
+        /** @When redacting a name in another encoding */
+        $redacted = $redaction->redact(payload: ['name' => "Jos\xE9  Silva"]);
+
+        /** @Then every word is masked on its own */
+        self::assertSame(['name' => 'Jo** Si***'], $redacted);
     }
 
     public function testRedactWhenPostalCodeWindowIsGivenThenItOverridesTheDefault(): void
@@ -1173,6 +1333,22 @@ final class RedactionsTest extends TestCase
             'array' => [
                 'filter'   => 'key=>value,other=>thing',
                 'expected' => 'key=>value,other=>thing'
+            ],
+            'custom operator' => [
+                'filter'   => 'name=ilike=John;id=between=(1,2);code=x=7;plan=notAssigned=no',
+                'expected' => 'name=ilike=********;id=between=********;code=x=********;plan=notAssigned=********'
+            ],
+            'list in a query string' => [
+                'filter'   => '/customers?filter=cpf=in=(12345678900,98765432100)&page=2',
+                'expected' => '/customers?filter=cpf=in=********&page=2'
+            ],
+            'quotes in a query string' => [
+                'filter'   => '/customers?filter=name=="Maria Silva"',
+                'expected' => '/customers?filter=name==********'
+            ],
+            'operand with equals signs' => [
+                'filter'   => 'name=like=YWJj=;plan==saas',
+                'expected' => 'name=like=********;plan==********'
             ]
         ];
     }
@@ -1266,6 +1442,97 @@ final class RedactionsTest extends TestCase
                 'expected'  => 'status==********',
                 'redaction' => FilterExpressionRedaction::default()
             ]
+        ];
+    }
+
+    public static function secretMapDataProvider(): array
+    {
+        return [
+            'confirmed password'     => [
+                'field'    => 'plainPassword',
+                'secret'   => ['first' => 'hunter2', 'second' => 'hunter2'],
+                'expected' => ['first' => '********', 'second' => '********']
+            ],
+            'several levels'         => [
+                'field'    => 'tokens',
+                'secret'   => ['web' => ['access' => 'a-1', 'ttl' => 60], 'app' => ['b-1', null]],
+                'expected' => ['web' => ['access' => '********', 'ttl' => '********'], 'app' => ['********', null]]
+            ],
+            'inside the credentials' => [
+                'field'    => 'credentials',
+                'secret'   => ['user' => 'ana', 'secret' => ['old' => 'pw-1']],
+                'expected' => ['user' => 'ana', 'secret' => ['old' => '********']]
+            ]
+        ];
+    }
+
+    public static function secretNameDataProvider(): array
+    {
+        return [
+            'password'            => ['field' => 'pwd'],
+            'database password'   => ['field' => 'mysql_pwd'],
+            'passcode'            => ['field' => 'passcode'],
+            'one time code'       => ['field' => 'otp'],
+            'card code'           => ['field' => 'cvv'],
+            'card check'          => ['field' => 'cvc'],
+            'signed token'        => ['field' => 'jwt'],
+            'bearer'              => ['field' => 'Bearer'],
+            'session cookie'      => ['field' => 'PHPSESSID'],
+            'identity credential' => ['field' => 'googleCredential'],
+            'access key'          => ['field' => 'aws_access_key_id'],
+            'signing key'         => ['field' => 'signingKey'],
+            'encryption key'      => ['field' => 'data_encryption_key']
+        ];
+    }
+
+    public static function allowedListDataProvider(): array
+    {
+        return [
+            'list'               => [
+                'tags'     => ['a', 'b'],
+                'expected' => ['a', 'b']
+            ],
+            'list of lists'      => [
+                'tags'     => [['a'], ['b']],
+                'expected' => [['a'], ['b']]
+            ],
+            'map under the list' => [
+                'tags'     => ['a', ['cpf' => '1', 'tags' => 'b']],
+                'expected' => ['a', ['cpf' => '***', 'tags' => 'b']]
+            ]
+        ];
+    }
+
+    public static function ordinaryNameDataProvider(): array
+    {
+        return [
+            'session'               => ['field' => 'session_id'],
+            'signature'             => ['field' => 'signature'],
+            'routing key'           => ['field' => 'routing_key'],
+            'credential identifier' => ['field' => 'credential_id'],
+            'author'                => ['field' => 'author'],
+            'shipping'              => ['field' => 'shipping']
+        ];
+    }
+
+    public static function combiningMarksDataProvider(): array
+    {
+        return [
+            'accent'              => ['name' => "Jose\u{301} Lima", 'expected' => '***** ****'],
+            'vowel signs'         => ['name' => 'कुमार', 'expected' => '*****'],
+            'accent in bad UTF-8' => ['name' => "Z\u{301}9-\xFF ok", 'expected' => '****-* **']
+        ];
+    }
+
+    public static function severalAtSignsDataProvider(): array
+    {
+        return [
+            'two addresses'     => [
+                'email'    => 'john@a.com, maria@b.com',
+                'expected' => 'jo***************@b.com'
+            ],
+            'quoted local part' => ['email' => '"john@home"@a.com', 'expected' => '"j*********@a.com'],
+            'one too many'      => ['email' => 'john@doe@a.com', 'expected' => 'jo******@a.com']
         ];
     }
 }

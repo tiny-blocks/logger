@@ -11,12 +11,11 @@ final class RuledCoverage implements Coverage
     private const int MAXIMUM_PLANS = 512;
 
     private array $plans = [];
-    private array $plansByMention = [];
-    private readonly Positions $positions;
+    private array $plansByOutcomes = [];
+    private ?Positions $positions = null;
 
     public function __construct(private readonly Rules $rules, private readonly Coverages $coverages)
     {
-        $this->positions = Positions::under(rules: $rules);
     }
 
     public function over(PayloadWalk $walk, int $depth, array $payload): array
@@ -35,8 +34,8 @@ final class RuledCoverage implements Coverage
                 is_array($value)  => $walk->branch(
                     key: $key,
                     depth: $depth,
-                    payload: $payload,
-                    coverage: $plan->within
+                    level: $plan->within,
+                    payload: $payload
                 ),
                 default           => $walk->opaque(plan: $plan, depth: $depth, value: $value)
             };
@@ -48,26 +47,31 @@ final class RuledCoverage implements Coverage
     public function forget(): void
     {
         $this->plans = [];
-        $this->plansByMention = [];
+        $this->plansByOutcomes = [];
     }
 
     public function planOf(int|string $key): FieldPlan
     {
-        $name = is_int($key) ? $this->positions->keyOf(position: $key) : $key;
+        $name = $key;
+
+        if (is_int($key)) {
+            $this->positions ??= Positions::under(rules: $this->rules);
+            $name = $this->positions->keyOf(position: $key);
+        }
 
         return ($this->plans[$name] ?? $this->planned(field: FieldName::from(key: $name)));
     }
 
     public function planned(FieldName $field): FieldPlan
     {
-        $mention = $this->rules->mentionOf(field: $field);
-        $plan = ($this->plansByMention[$mention] ?? null);
+        $outcomes = $this->rules->outcomesOf(field: $field);
+        $identity = $outcomes->identity();
+        $plan = ($this->plansByOutcomes[$identity] ?? null);
 
         if (is_null($plan)) {
-            $outcomes = $this->rules->outcomesOf(field: $field);
             $within = $this->coverages->of(rules: $outcomes->within());
             $plan = FieldPlan::from(within: $within, outcomes: $outcomes);
-            $this->plansByMention[$mention] = $plan;
+            $this->plansByOutcomes[$identity] = $plan;
         }
 
         if ($field->isLong()) {

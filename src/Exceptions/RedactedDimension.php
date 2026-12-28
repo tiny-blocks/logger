@@ -6,16 +6,15 @@ namespace TinyBlocks\Logger\Exceptions;
 
 use InvalidArgumentException;
 
+/**
+ * Raised when a redaction covers the value of a metric dimension.
+ */
 final class RedactedDimension extends InvalidArgumentException
 {
     public function __construct(private readonly string $dimension)
     {
-        parent::__construct(
-            message: sprintf(
-                'The dimension <%s> is covered by a redaction. A dimension value reaches the metric index of '
-                . 'the backend, where no redaction and no log retention can reach it. Emit it as a field instead.',
-                $this->dimension
-            )
-        );
+        $template = 'The dimension <%s> is covered by a redaction. Emit it as a field instead.';
+
+        parent::__construct(message: sprintf($template, $this->dimension));
     }
 }

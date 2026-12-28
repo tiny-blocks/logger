@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Logger\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use stdClass;
+use Test\TinyBlocks\Logger\Models\CounterFormat;
 use Test\TinyBlocks\Logger\Models\EmbeddedMetricPayload;
+use Test\TinyBlocks\Logger\Models\FieldAddition;
 use TinyBlocks\Logger\Correlation;
 use TinyBlocks\Logger\Exceptions\RedactedDimension;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
@@ -92,6 +96,23 @@ final class TelemetryLoggerTest extends TestCase
         $logger->log('not-a-level', 'some.key');
     }
 
+    public function testMetricWhenFormatNamesItsParameterThenItIsApplied(): void
+    {
+        /** @Given a format of the application, which names its parameter in its own way */
+        $format = new CounterFormat();
+
+        /** @And a telemetry logger that uses it */
+        $logger = TelemetryLogger::builder(format: $format)
+            ->withStream(stream: $this->logStream->handle())
+            ->build();
+
+        /** @When writing a metric */
+        $logger->metric(metric: Metric::of(name: 'OrderPlaced', namespace: 'Acme/Orders'));
+
+        /** @Then the line is what the format rendered */
+        self::assertSame("{\"OrderPlaced\":1}\n", $this->logStream->contents());
+    }
+
     public function testMetricWhenComponentGivenThenTheLineCarriesItAsAField(): void
     {
         /** @Given a telemetry logger that knows which component it speaks for */
@@ -105,6 +126,27 @@ final class TelemetryLoggerTest extends TestCase
 
         /** @Then the component travels on the metric, so a series can be traced to who emitted it */
         self::assertSame('payment', json_decode(trim($this->logStream->contents()), true)['component']);
+    }
+
+    #[DataProvider('replacedDimensionProvider')]
+    public function testMetricWhenARedactionReplacesADimensionThenItIsRefused(mixed $value): void
+    {
+        /** @Given a telemetry logger with a strategy that puts another value in the dimension */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(new FieldAddition(name: 'document', value: $value))
+            ->build();
+
+        /** @And a measurement broken down by that dimension */
+        $metric = Metric::of(name: 'SignInFailed', namespace: 'Acme/Identity')
+            ->withDimension(name: 'document', value: '12345678900');
+
+        /** @Then the refusal names the dimension */
+        $this->expectException(RedactedDimension::class);
+        $this->expectExceptionMessage('The dimension <document> is covered by a redaction.');
+
+        /** @When writing it */
+        $logger->metric(metric: $metric);
     }
 
     public function testBuilderWhenRedactionsGivenInTwoCallsThenBothReachTheMetric(): void
@@ -130,6 +172,30 @@ final class TelemetryLoggerTest extends TestCase
 
         self::assertSame('********', $record['password']);
         self::assertArrayNotHasKey('stack_trace', $record);
+    }
+
+    public function testMetricWhenIdentityIsGivenAsFieldsThenTheOneOfTheLoggerWins(): void
+    {
+        /** @Given a telemetry logger with a component and a correlation */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->withComponent(component: 'api')
+            ->withCorrelation(correlation: Correlation::from(correlationId: 'req-1'))
+            ->build();
+
+        /** @And a metric that carries both as fields */
+        $metric = Metric::of(name: 'OrderPlaced', namespace: 'Acme/Orders')
+            ->withField(name: 'component', value: 'checkout')
+            ->withField(name: 'correlation_id', value: 'req-9');
+
+        /** @When writing it */
+        $logger->metric(metric: $metric);
+
+        /** @Then the line carries the ones of the logger */
+        self::assertStringStartsWith(
+            '{"component":"api","correlation_id":"req-1","OrderPlaced":1,',
+            $this->logStream->contents()
+        );
     }
 
     public function testMetricWhenNotCorrelatedThenTheLineCarriesAnEmptyIdentifier(): void
@@ -225,6 +291,25 @@ final class TelemetryLoggerTest extends TestCase
         self::assertSame('********', json_decode(trim($this->logStream->contents()), true)['password']);
     }
 
+    public function testMetricWhenTheCorrelationFieldIsMaskedThenTheLineCarriesItMasked(): void
+    {
+        /** @Given a telemetry logger that masks the correlation id */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(SecretRedaction::from(fields: ['correlation_id'], fixedMaskLength: 4))
+            ->build();
+
+        /** @And a metric that carries one as a field */
+        $metric = Metric::of(name: 'OrderPlaced', namespace: 'Acme/Orders')
+            ->withField(name: 'correlation_id', value: 'req-9');
+
+        /** @When writing it */
+        $logger->metric(metric: $metric);
+
+        /** @Then the line carries the mask, as the column of an entry would */
+        self::assertSame('****', json_decode($this->logStream->contents(), true)['correlation_id']);
+    }
+
     public function testBuilderWhenTemplateGivenThenTheEntryFollowsItAndTheMetricDoesNot(): void
     {
         /** @Given a telemetry logger built with a template of its own */
@@ -312,6 +397,31 @@ final class TelemetryLoggerTest extends TestCase
         self::assertSame('schedule', json_decode(trim($this->logStream->contents()), true)['component']);
     }
 
+    #[DataProvider('unwritableValueProvider')]
+    public function testMetricWhenARedactionAddsWhatAFieldCannotHoldThenOnlyThatIsLeftOut(mixed $value): void
+    {
+        /** @Given a telemetry logger with a redaction that adds a value to every payload */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(new FieldAddition(name: 'reviewed', value: $value))
+            ->build();
+
+        /** @And a metric with a text, an integer, and a decimal */
+        $metric = Metric::of(name: 'OrderPlaced', namespace: 'Acme/Orders')
+            ->withField(name: 'plan', value: 'saas')
+            ->withField(name: 'items', value: 3)
+            ->withField(name: 'total', value: 10.5);
+
+        /** @When writing it */
+        $logger->metric(metric: $metric);
+
+        /** @Then the metric is written with its own fields and without the added value */
+        self::assertStringStartsWith(
+            '{"plan":"saas","items":3,"total":10.5,"component":"","correlation_id":"","OrderPlaced":1,',
+            $this->logStream->contents()
+        );
+    }
+
     public function testMetricWhenMeasuredInAUnitThenTheLineDeclaresItAndKeepsThePrecision(): void
     {
         /** @Given a telemetry logger writing to a stream */
@@ -360,6 +470,28 @@ final class TelemetryLoggerTest extends TestCase
         self::assertSame(1, json_decode($lines[0], true)['AppointmentCreated']);
     }
 
+    public function testMetricWhenIdentityIsGivenAsFieldsThenAnEmptyOneOfTheLoggerKeepsThem(): void
+    {
+        /** @Given a telemetry logger with no component and no correlation */
+        $logger = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())
+            ->withStream(stream: $this->logStream->handle())
+            ->build();
+
+        /** @And a metric that carries both as fields */
+        $metric = Metric::of(name: 'OrderPlaced', namespace: 'Acme/Orders')
+            ->withField(name: 'component', value: 'checkout')
+            ->withField(name: 'correlation_id', value: 'req-9');
+
+        /** @When writing it */
+        $logger->metric(metric: $metric);
+
+        /** @Then the line carries the ones of the metric */
+        self::assertStringStartsWith(
+            '{"component":"checkout","correlation_id":"req-9","OrderPlaced":1,',
+            $this->logStream->contents()
+        );
+    }
+
     public function testWithCorrelationWhenDerivedThenTheEntryAndTheMetricCarryTheIdentifier(): void
     {
         /** @Given a telemetry logger with no correlation bound */
@@ -400,11 +532,25 @@ final class TelemetryLoggerTest extends TestCase
         /** @Then the refusal names the dimension and points at the field */
         $this->expectException(RedactedDimension::class);
         $this->expectExceptionMessage(
-            'The dimension <document> is covered by a redaction. A dimension value reaches the metric index of '
-            . 'the backend, where no redaction and no log retention can reach it. Emit it as a field instead.'
+            'The dimension <document> is covered by a redaction. Emit it as a field instead.'
         );
 
         /** @When writing it */
         $logger->metric(metric: $metric);
+    }
+
+    public static function unwritableValueProvider(): iterable
+    {
+        yield 'null' => ['value' => null];
+        yield 'list' => ['value' => ['ana', 'bob']];
+        yield 'boolean' => ['value' => false];
+    }
+
+    public static function replacedDimensionProvider(): iterable
+    {
+        yield 'null' => ['value' => null];
+        yield 'list' => ['value' => ['12345678900']];
+        yield 'object' => ['value' => new stdClass()];
+        yield 'another text' => ['value' => '[document]'];
     }
 }

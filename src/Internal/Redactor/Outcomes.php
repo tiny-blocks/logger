@@ -4,38 +4,53 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Redactor;
 
-use TinyBlocks\Collection\Collection;
-
-/**
- * @extends Collection<Outcome>
- */
-final class Outcomes extends Collection
+final readonly class Outcomes
 {
+    private function __construct(private array $outcomes)
+    {
+    }
+
+    public static function from(array $outcomes): Outcomes
+    {
+        return new Outcomes(outcomes: $outcomes);
+    }
+
     public function within(): Rules
     {
-        return Rules::createFrom(
-            elements: $this->map(transformations: static fn(Outcome $outcome): Rule => $outcome->within)
+        return Rules::of(...array_map(static fn(Outcome $outcome): Rule => $outcome->within, $this->outcomes));
+    }
+
+    public function contents(): array
+    {
+        return array_reduce(
+            array_merge(...array_map(static fn(Outcome $outcome): array => $outcome->contents, $this->outcomes)),
+            static fn(array $earlier, ScopedRedaction $redaction): array => [
+                ...$earlier,
+                $redaction->following(...$earlier)
+            ],
+            []
         );
+    }
+
+    public function identity(): string
+    {
+        return implode(',', array_map(spl_object_id(...), $this->outcomes));
     }
 
     public function strongest(): Effect
     {
-        return $this->reduce(
-            accumulator: static fn(Effect $effect, Outcome $outcome): Effect => $effect->strongest(
-                other: $outcome->effect
-            ),
-            initial: Effect::KEPT
+        return array_reduce(
+            $this->outcomes,
+            static fn(Effect $effect, Outcome $outcome): Effect => $effect->strongest(other: $outcome->effect),
+            Effect::KEPT
         );
     }
 
     public function renderings(): array
     {
-        return $this->reduce(
-            accumulator: static fn(array $renderings, Outcome $outcome): array => [
-                ...$renderings,
-                ...$outcome->renderings
-            ],
-            initial: []
-        );
+        return array_merge(...array_map(
+            static fn(Outcome $outcome): array => $outcome->renderings,
+            $this->outcomes
+        ));
     }
 }

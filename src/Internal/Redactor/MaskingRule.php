@@ -4,33 +4,29 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Redactor;
 
-use Closure;
+use TinyBlocks\Logger\Redactions\Mask;
+use TinyBlocks\Logger\Redactions\Visibility;
 
 final readonly class MaskingRule implements Rule
 {
-    private MaskedEntriesRule $entries;
+    public Outcome $named;
+    private Outcome $others;
 
-    public function __construct(private FieldMatcher $fields, private Closure $maskingFunction)
+    public function __construct(Mask $mask, private FieldMatcher $fields, Visibility $visibility)
     {
-        $this->entries = new MaskedEntriesRule(rule: $this);
-    }
-
-    public function mentions(FieldName $field): bool
-    {
-        return $this->fields->matches(field: $field);
-    }
-
-    public function concealed(): Outcome
-    {
-        return Outcome::concealed(
-            within: $this->entries,
-            rendering: fn(bool|float|int|string $value): string => ($this->maskingFunction)((string)$value)
+        $this->named = Outcome::concealed(
+            within: new EntriesRule(rule: $this),
+            rendering: static fn(bool|float|int|string $value): string => $visibility->applyTo(
+                mask: $mask,
+                value: (string)$value
+            )
         );
+        $this->others = Outcome::kept(within: $this);
     }
 
     public function outcomeOf(FieldName $field): Outcome
     {
-        return $this->mentions(field: $field) ? $this->concealed() : Outcome::kept(within: $this);
+        return $this->fields->matches(field: $field) ? $this->named : $this->others;
     }
 
     public function coversNumbers(): bool

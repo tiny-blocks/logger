@@ -12,7 +12,7 @@ use TinyBlocks\Logger\Internal\Redactor\MaskingRule;
 use TinyBlocks\Logger\Internal\Redactor\RemovingRule;
 use TinyBlocks\Logger\Internal\Redactor\RewritingRule;
 use TinyBlocks\Logger\Internal\Redactor\RuleSet;
-use TinyBlocks\Logger\Internal\Redactor\ScopedRedactor;
+use TinyBlocks\Logger\Internal\Redactor\ScopedRedaction;
 use TinyBlocks\Logger\Internal\Redactor\TextPattern;
 
 /**
@@ -43,8 +43,8 @@ final readonly class GenericRedaction implements ComposedRedaction
 
         return new GenericRedaction(
             redactor: $core instanceof RuleSet
-                ? $core->under(scope: $scope)
-                : new ScopedRedactor(scope: $scope, redaction: $core)
+                ? RuleSet::from(rules: $core->rules->under(scope: $scope))
+                : ScopedRedaction::from(scope: $scope, redaction: $core)
         );
     }
 
@@ -52,7 +52,8 @@ final readonly class GenericRedaction implements ComposedRedaction
      * Creates a GenericRedaction masking every value whose field is not on the allow list.
      *
      * <p>The inverse of naming what to hide. Naming what to keep removes the leak by omission: a
-     * field added later is masked until it is explicitly allowed.</p>
+     * field added later is masked until it is explicitly allowed. A list under an allowed field is kept
+     * with it, while a text key inside it still needs a name of its own.</p>
      *
      * @param string[] $fields The field names left untouched, wildcards accepted.
      * @param Mask|null $mask The strategy rendering every value outside the allow list, or null for a fixed mask.
@@ -60,14 +61,9 @@ final readonly class GenericRedaction implements ComposedRedaction
      */
     public static function keeping(array $fields, ?Mask $mask = null): GenericRedaction
     {
-        $rendering = ($mask ?? Mask::fixed());
-
         return new GenericRedaction(
             redactor: RuleSet::single(
-                rule: new KeepingRule(
-                    fields: new FieldMatcher(fields: $fields),
-                    maskingFunction: $rendering->applyTo(...)
-                )
+                rule: new KeepingRule(mask: ($mask ?? Mask::fixed()), fields: new FieldMatcher(fields: $fields))
             )
         );
     }
@@ -82,13 +78,12 @@ final readonly class GenericRedaction implements ComposedRedaction
      */
     public static function masking(Mask $mask, array $fields, ?Visibility $visibility = null): GenericRedaction
     {
-        $visible = ($visibility ?? Visibility::none());
-
         return new GenericRedaction(
             redactor: RuleSet::single(
                 rule: new MaskingRule(
+                    mask: $mask,
                     fields: new FieldMatcher(fields: $fields),
-                    maskingFunction: static fn(string $value): string => $visible->applyTo(mask: $mask, value: $value)
+                    visibility: ($visibility ?? Visibility::none())
                 )
             )
         );
@@ -137,6 +132,6 @@ final readonly class GenericRedaction implements ComposedRedaction
 
     public function redact(array $payload): array
     {
-        return $this->redactor->redact(payload: $payload);
+        return $this->redactor->redact($payload);
     }
 }

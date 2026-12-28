@@ -2,13 +2,16 @@
 
 declare(strict_types=1);
 
-namespace TinyBlocks\Logger\Internal;
+namespace TinyBlocks\Logger\Internal\Line;
 
 use DateTimeImmutable;
 use DateTimeInterface;
+use TinyBlocks\Logger\Internal\CorrelationColumn;
+use TinyBlocks\Logger\Internal\EncodedPayload;
+use TinyBlocks\Logger\Internal\EscapedField;
 use TinyBlocks\Logger\LogLevel;
 
-final readonly class LogFormatter
+final readonly class TemplateLine implements EntryLine
 {
     private const string DEFAULT_TEMPLATE = "%s component=%s correlation_id=%s level=%s key=%s data=%s\n";
 
@@ -16,17 +19,9 @@ final readonly class LogFormatter
     {
     }
 
-    public static function fromTemplate(string $template, string $component): LogFormatter
+    public static function from(string $template): TemplateLine
     {
-        return new LogFormatter(
-            template: $template,
-            component: EscapedField::from(value: $component)->toString()
-        );
-    }
-
-    public static function fromComponent(string $component): LogFormatter
-    {
-        return LogFormatter::fromTemplate(template: self::DEFAULT_TEMPLATE, component: $component);
+        return new TemplateLine(template: $template === '' ? self::DEFAULT_TEMPLATE : $template, component: '');
     }
 
     public function format(string $key, LogLevel $level, array $payload, CorrelationColumn $correlation): string
@@ -39,6 +34,14 @@ final readonly class LogFormatter
             $level->value,
             EscapedField::from(value: $key)->toString(),
             EncodedPayload::from(payload: $payload)->toString()
+        );
+    }
+
+    public function withComponent(string $component): TemplateLine
+    {
+        return new TemplateLine(
+            template: $this->template,
+            component: EscapedField::from(value: $component)->toString()
         );
     }
 }

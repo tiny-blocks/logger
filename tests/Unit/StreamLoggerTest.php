@@ -561,6 +561,19 @@ final class StreamLoggerTest extends TestCase
         self::assertStringContainsString('active', $output);
     }
 
+    public function testWithTemplateWhenGivenThenTheBuilderDescribesIt(): void
+    {
+        /** @Given a builder */
+        $builder = StreamLogger::builder();
+
+        /** @When giving it a template */
+        $derived = $builder->withTemplate(template: '%s');
+
+        /** @Then the copy describes the template and the earlier builder does not */
+        self::assertSame('%s', $derived->template);
+        self::assertSame('', $builder->template);
+    }
+
     public function testLogWhenKeyHasNewlineThenEscapesControlCharacter(): void
     {
         /** @Given a structured logger */
@@ -656,6 +669,26 @@ final class StreamLoggerTest extends TestCase
         );
         self::assertStringNotContainsString('11111111100', $output);
         self::assertStringNotContainsString('99999999900', $output);
+    }
+
+    #[DataProvider('repeatedArgumentDataProvider')]
+    public function testBuildWhenRedactionsShareAnArgumentNameThenAllApply(array $first, array $second): void
+    {
+        /** @Given a structured logger built with two calls that give the argument the same name */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withRedactions(...$first)
+            ->withRedactions(...$second)
+            ->build();
+
+        /** @When logging the fields of both */
+        $logger->info(message: 'user.registered', context: ['password' => 'hunter2', 'document' => '12345678900']);
+
+        /** @Then both are redacted */
+        self::assertStringContainsString(
+            'data={"password":"********","document":"*********00"}',
+            $this->logStream->contents()
+        );
     }
 
     public function testRedactWhenCustomMaskLengthThenMaskMatchesThatWidth(): void
@@ -1303,6 +1336,20 @@ final class StreamLoggerTest extends TestCase
         return [
             'short password' => ['123'],
             'long password'  => ['mySuperLongP@ssw0rd!123']
+        ];
+    }
+
+    public static function repeatedArgumentDataProvider(): array
+    {
+        return [
+            'named argument'   => [
+                'first'  => ['redactions' => SecretRedaction::default()],
+                'second' => ['redactions' => DocumentRedaction::default()]
+            ],
+            'key of the array' => [
+                'first'  => ['privacy' => SecretRedaction::default()],
+                'second' => ['privacy' => DocumentRedaction::default()]
+            ]
         ];
     }
 }

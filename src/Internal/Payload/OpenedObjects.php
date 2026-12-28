@@ -19,7 +19,7 @@ final readonly class OpenedObjects implements ObjectReading
         }
 
         return $this->visits->visit(
-            reading: static function () use ($plan, $walk, $depth, $value): mixed {
+            reading: function () use ($plan, $walk, $depth, $value): mixed {
                 $view = ObjectView::of(object: $value);
 
                 return $view->shape->shape(written: match (true) {
@@ -27,8 +27,14 @@ final readonly class OpenedObjects implements ObjectReading
                     is_array($view->content)  => $walk->branch(
                         key: 0,
                         depth: $depth,
-                        payload: [$view->content],
-                        coverage: $plan->within
+                        level: $plan->within,
+                        payload: [
+                            $plan->contentOf(
+                                every: $plan->within,
+                                visits: $this->visits,
+                                content: $view->content
+                            )
+                        ]
                     ),
                     default                   => $walk->opaque(plan: $plan, depth: $depth, value: $view->content)
                 });

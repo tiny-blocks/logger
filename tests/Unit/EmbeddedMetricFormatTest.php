@@ -212,6 +212,24 @@ final class EmbeddedMetricFormatTest extends TestCase
         $format->format(metric: $metric);
     }
 
+    public function testWithUnboundedDimensionsWhenArgumentIsNamedTwiceThenTheEarlierNameSurvives(): void
+    {
+        /** @Given a format told about two names in two calls that name the argument */
+        $format = EmbeddedMetricFormat::default()
+            ->withUnboundedDimensions(names: 'user_id')
+            ->withUnboundedDimensions(names: 'tenant_id');
+
+        /** @And a counter broken down by the name of the first call */
+        $metric = Metric::of(name: 'OfferDeclined', namespace: 'Acme/Waitlist')
+            ->withDimension(name: 'user_id', value: 'abc-123');
+
+        /** @Then the earlier name is still refused */
+        $this->expectException(UnboundedDimension::class);
+
+        /** @When rendering it */
+        $format->format(metric: $metric);
+    }
+
     public static function unitProvider(): iterable
     {
         $tokens = [

@@ -28,14 +28,6 @@ final readonly class Metric
         public MetricNamespace $namespace,
         public array $dimensions
     ) {
-        $shared = array_key_first(array_replace(
-            array_intersect_key($fields, $dimensions),
-            array_intersect_key([$name->value => $name], array_replace($fields, $dimensions))
-        ));
-
-        if (!is_null($shared)) {
-            throw new DuplicateMetricIdentifier(identifier: (string)$shared);
-        }
     }
 
     /**
@@ -70,14 +62,7 @@ final readonly class Metric
      */
     public function withUnit(MetricUnit $unit): Metric
     {
-        return new Metric(
-            name: $this->name,
-            unit: $unit,
-            value: $this->value,
-            fields: $this->fields,
-            namespace: $this->namespace,
-            dimensions: $this->dimensions
-        );
+        return clone($this, ['unit' => $unit]);
     }
 
     /**
@@ -91,14 +76,13 @@ final readonly class Metric
      */
     public function withField(string $name, string|int|float $value): Metric
     {
-        return new Metric(
-            name: $this->name,
-            unit: $this->unit,
-            value: $this->value,
-            fields: array_replace($this->fields, [$name => MetricField::of(name: $name, value: $value)]),
-            namespace: $this->namespace,
-            dimensions: $this->dimensions
-        );
+        $field = MetricField::of(name: $name, value: $value);
+
+        if ($name === $this->name->value || isset($this->dimensions[$name])) {
+            throw new DuplicateMetricIdentifier(identifier: $name);
+        }
+
+        return clone($this, ['fields' => array_replace($this->fields, [$name => $field])]);
     }
 
     /**
@@ -109,14 +93,7 @@ final readonly class Metric
      */
     public function withValue(int|float $value): Metric
     {
-        return new Metric(
-            name: $this->name,
-            unit: $this->unit,
-            value: $value,
-            fields: $this->fields,
-            namespace: $this->namespace,
-            dimensions: $this->dimensions
-        );
+        return clone($this, ['value' => $value]);
     }
 
     /**
@@ -135,17 +112,13 @@ final readonly class Metric
      */
     public function withDimension(string $name, string $value): Metric
     {
-        return new Metric(
-            name: $this->name,
-            unit: $this->unit,
-            value: $this->value,
-            fields: $this->fields,
-            namespace: $this->namespace,
-            dimensions: array_replace(
-                $this->dimensions,
-                [$name => MetricDimension::of(name: $name, value: $value)]
-            )
-        );
+        $dimension = MetricDimension::of(name: $name, value: $value);
+
+        if ($name === $this->name->value || isset($this->fields[$name])) {
+            throw new DuplicateMetricIdentifier(identifier: $name);
+        }
+
+        return clone($this, ['dimensions' => array_replace($this->dimensions, [$name => $dimension])]);
     }
 
     /**
@@ -159,13 +132,6 @@ final readonly class Metric
      */
     public function withoutFields(): Metric
     {
-        return new Metric(
-            name: $this->name,
-            unit: $this->unit,
-            value: $this->value,
-            fields: [],
-            namespace: $this->namespace,
-            dimensions: $this->dimensions
-        );
+        return clone($this, ['fields' => []]);
     }
 }

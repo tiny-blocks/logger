@@ -4,23 +4,11 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Redactor;
 
-use TinyBlocks\Logger\Internal\Payload\PayloadWalk;
-
 /**
  * What every strategy together does to one place of a payload.
  */
-interface Coverage
+interface Coverage extends Level
 {
-    /**
-     * Writes one level of the payload.
-     *
-     * @param PayloadWalk $walk The walk that reaches whatever is nested in the level.
-     * @param int $depth The depth of the level, counted from one.
-     * @param array<int|string, mixed> $payload The level to write.
-     * @return array<int|string, mixed> The level as it is written.
-     */
-    public function over(PayloadWalk $walk, int $depth, array $payload): array;
-
     /**
      * Returns what is done to the field a key names.
      *

@@ -43,6 +43,8 @@ final readonly class TelemetryLoggerBuilder
     /**
      * Returns a copy of the builder with the stream replaced.
      *
+     * <p>The stream is checked when the first entry or metric is written.</p>
+     *
      * @param mixed $stream The stream both records are written to.
      * @return TelemetryLoggerBuilder A copy of the builder with the stream set.
      */
@@ -56,6 +58,9 @@ final readonly class TelemetryLoggerBuilder
 
     /**
      * Returns a copy of the builder with the format template replaced.
+     *
+     * <p>The template is checked when the first entry is written. An empty text is the default template. The
+     * last of {@see withTemplate} and {@see withJsonLines} wins.</p>
      *
      * @param string $template The format template applied to every entry.
      * @return TelemetryLoggerBuilder A copy of the builder with the template set.
@@ -80,6 +85,19 @@ final readonly class TelemetryLoggerBuilder
             format: $this->format,
             logger: $this->logger->withComponent(component: $component)
         );
+    }
+
+    /**
+     * Returns a copy of the builder that writes every entry as one JSON object.
+     *
+     * <p>A metric keeps the shape of its format. The last of {@see withTemplate} and {@see withJsonLines}
+     * wins.</p>
+     *
+     * @return TelemetryLoggerBuilder A copy of the builder writing JSON lines.
+     */
+    public function withJsonLines(): TelemetryLoggerBuilder
+    {
+        return new TelemetryLoggerBuilder(format: $this->format, logger: $this->logger->withJsonLines());
     }
 
     /**

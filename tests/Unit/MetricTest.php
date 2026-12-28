@@ -145,8 +145,7 @@ final class MetricTest extends TestCase
         /** @Then the refusal names the identifier both would land under, in this order too */
         $this->expectException(DuplicateMetricIdentifier::class);
         $this->expectExceptionMessage(
-            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension. All of '
-            . 'them land at the root of the same record, so one would silently replace the other.'
+            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension.'
         );
 
         /** @When declaring a dimension under the same name */
@@ -162,8 +161,7 @@ final class MetricTest extends TestCase
         /** @Then the refusal names the identifier both would land under */
         $this->expectException(DuplicateMetricIdentifier::class);
         $this->expectExceptionMessage(
-            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension. All of '
-            . 'them land at the root of the same record, so one would silently replace the other.'
+            'The name <plan> is carried by two of these at once: the metric, a field, and a dimension.'
         );
 
         /** @When carrying a field under the same name */

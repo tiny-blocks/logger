@@ -24,11 +24,15 @@ final readonly class TextPattern
         return new TextPattern(pattern: $pattern, replacement: $replacement);
     }
 
-    public function rewrite(string $text): string
+    public function __invoke(bool|float|int|string $value): bool|float|int|string
     {
+        if (!is_string($value)) {
+            return $value;
+        }
+
         return (
-            preg_replace($this->pattern, $this->replacement, $text)
-            ?? preg_replace($this->pattern, $this->replacement, mb_scrub($text, 'UTF-8'))
+            preg_replace($this->pattern, $this->replacement, $value)
+            ?? preg_replace($this->pattern, $this->replacement, mb_scrub($value, 'UTF-8'))
             ?? self::UNREADABLE
         );
     }

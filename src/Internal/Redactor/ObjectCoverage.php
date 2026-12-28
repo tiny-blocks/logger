@@ -24,8 +24,8 @@ final readonly class ObjectCoverage implements Coverage
                 is_array($value)  => $walk->branch(
                     key: $key,
                     depth: $depth,
-                    payload: $payload,
-                    coverage: new ObjectCoverage(coverage: $this->planOf(key: $key)->within)
+                    level: new ObjectCoverage(coverage: $this->planOf(key: $key)->within),
+                    payload: $payload
                 ),
                 default           => $walk->opaque(plan: $this->planOf(key: $key), depth: $depth, value: $value)
             };

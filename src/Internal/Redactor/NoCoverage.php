@@ -24,7 +24,7 @@ final readonly class NoCoverage implements Coverage
             $written[$key] = match (true) {
                 is_float($value)  => Marker::unlessFinite(value: $value),
                 is_scalar($value) => $value,
-                is_array($value)  => $walk->branch(key: $key, depth: $depth, payload: $payload, coverage: $this),
+                is_array($value)  => $walk->branch(key: $key, depth: $depth, level: $this, payload: $payload),
                 default           => $walk->opaque(plan: $this->plan, depth: $depth, value: $value)
             };
         }
