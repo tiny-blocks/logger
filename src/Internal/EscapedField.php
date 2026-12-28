@@ -7,16 +7,22 @@ namespace TinyBlocks\Logger\Internal;
 final readonly class EscapedField
 {
     private const string UNSAFE = '/[\p{Cc}\p{Cf}\p{Z}]/u';
-    private const string NOT_PLAIN = '/[^!-~]++/';
     private const array SHORT_FORMS = ["\n" => '\\n', "\r" => '\\r', "\t" => '\\t'];
+    private const string OUTSIDE_WORD = '/[^!-~]++/';
+    private const string OUTSIDE_SENTENCE = '/[^ -~]++| (?=[^ =]++=)/';
 
-    private function __construct(private string $value)
+    private function __construct(private string $value, private string $outside)
     {
     }
 
-    public static function from(string $value): EscapedField
+    public static function fromWord(string $value): EscapedField
     {
-        return new EscapedField(value: $value);
+        return new EscapedField(value: $value, outside: self::OUTSIDE_WORD);
+    }
+
+    public static function fromSentence(string $value): EscapedField
+    {
+        return new EscapedField(value: $value, outside: self::OUTSIDE_SENTENCE);
     }
 
     public function toString(): string
@@ -26,7 +32,7 @@ final readonly class EscapedField
         );
 
         return (string)preg_replace_callback(
-            self::NOT_PLAIN,
+            $this->outside,
             static fn(array $run): string => preg_replace_callback(
                 self::UNSAFE,
                 $escaped,

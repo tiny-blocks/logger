@@ -197,8 +197,10 @@ $custom->info(message: 'custom.event', context: ['value' => 42]);
 # [2026-02-21T16:00:00+00:00]  |  | INFO | custom.event | {"value":42}
 ```
 
-In any template, spaces, control characters, and invisible characters in the component, the correlation id, and the key
-are escaped, as in `\u0020`, so a value cannot imitate another part of the line.
+The key keeps its spaces, so it can be a sentence. Control and invisible characters are escaped, and so is every space
+in the component and in the correlation id. In the key, only the space before a word with an equals sign is escaped, as
+in `\u0020data=`, so a key cannot imitate a column written as `name=`. Other separators, such as the `|` above, are not
+escaped, so name the columns when a key can carry text from outside.
 
 #### withJsonLines
 
