@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Redactions;
 
+use TinyBlocks\Logger\Exceptions\NegativeMaskLength;
+use TinyBlocks\Logger\Internal\Redactor\FixedMask;
 use TinyBlocks\Logger\Internal\Redactor\MaskStyle;
+use TinyBlocks\Logger\Internal\Redactor\ProportionalMask;
+use TinyBlocks\Logger\Internal\Redactor\SeparatorPreservingMask;
 
 /**
  * Rendering strategy for the hidden portion of a redacted value.
@@ -17,7 +21,7 @@ final readonly class Mask
 {
     private const int DEFAULT_LENGTH = 8;
 
-    private function __construct(private MaskStyle $style, private string $fixedMask = '')
+    private function __construct(private MaskStyle $style)
     {
     }
 
@@ -29,10 +33,11 @@ final readonly class Mask
      *
      * @param int $length The number of mask characters emitted, eight when not given.
      * @return Mask The created instance.
+     * @throws NegativeMaskLength If the length is negative.
      */
     public static function fixed(int $length = self::DEFAULT_LENGTH): Mask
     {
-        return new Mask(style: MaskStyle::FIXED, fixedMask: MaskStyle::fixedMaskOf(length: $length));
+        return new Mask(style: new FixedMask(length: $length));
     }
 
     /**
@@ -44,11 +49,11 @@ final readonly class Mask
      */
     public static function proportional(): Mask
     {
-        return new Mask(style: MaskStyle::PROPORTIONAL);
+        return new Mask(style: new ProportionalMask());
     }
 
     /**
-     * Creates a Mask that hides letters and digits while keeping every other character.
+     * Creates a Mask that hides letters, their combining marks, and digits while keeping every other character.
      *
      * <p>Punctuation and spacing survive, so a formatted value keeps its shape.</p>
      *
@@ -56,7 +61,7 @@ final readonly class Mask
      */
     public static function preservingSeparators(): Mask
     {
-        return new Mask(style: MaskStyle::PRESERVING_SEPARATORS);
+        return new Mask(style: new SeparatorPreservingMask());
     }
 
     /**
@@ -67,6 +72,6 @@ final readonly class Mask
      */
     public function applyTo(string $hidden): string
     {
-        return $this->style->applyTo(hidden: $hidden, fixedMask: $this->fixedMask);
+        return $this->style->applyTo(hidden: $hidden);
     }
 }

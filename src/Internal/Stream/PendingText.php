@@ -1,0 +1,37 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TinyBlocks\Logger\Internal\Stream;
+
+final readonly class PendingText
+{
+    private const int SLICE_IN_BYTES = 65536;
+    private const int PATIENCE_IN_NANOSECONDS = 100000000;
+    private const int NANOSECONDS_PER_MICROSECOND = 1000;
+
+    public function __construct(private string $content, private mixed $resource)
+    {
+    }
+
+    public function deliverFrom(int $offset): void
+    {
+        $length = strlen($this->content);
+        $deadline = (hrtime(true) + self::PATIENCE_IN_NANOSECONDS);
+
+        while ($offset !== $length) {
+            $wait = max(0, intdiv(($deadline - hrtime(true)), self::NANOSECONDS_PER_MICROSECOND));
+            $readable = null;
+            $writable = [$this->resource];
+            $exceptional = null;
+
+            @stream_select($readable, $writable, $exceptional, 0, $wait);
+
+            $accepted = fwrite($this->resource, substr($this->content, $offset, self::SLICE_IN_BYTES));
+            $offset = match (true) {
+                $accepted === false, $wait === 0 => $length,
+                default                          => ($offset + $accepted)
+            };
+        }
+    }
+}

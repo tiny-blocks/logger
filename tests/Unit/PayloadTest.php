@@ -281,6 +281,26 @@ final class PayloadTest extends TestCase
         );
     }
 
+    #[DataProvider('controlProvider')]
+    public function testLogWhenDataHasAControlThenItIsEscapedAndReadBack(string $text, string $written): void
+    {
+        /** @Given a structured logger */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @When logging the text in the context */
+        $logger->info(message: 'note.created', context: ['note' => $text]);
+
+        /** @Then the control is written as an escape and the other characters as they are */
+        $template = 'data={"note":"%s"}';
+
+        self::assertStringContainsString(sprintf($template, $written), $this->logStream->contents());
+
+        /** @And the same text is read back */
+        $document = sprintf('"%s"', $written);
+
+        self::assertSame($text, json_decode($document));
+    }
+
     public function testLogWhenExceptionIsUnderAnotherKeyThenWritesItToo(): void
     {
         /** @Given a structured logger rewriting document numbers and removing the place */
@@ -392,6 +412,21 @@ final class PayloadTest extends TestCase
         $template = 'data={"order":42,"value":"%s","plan":"saas"}';
 
         self::assertStringContainsString(sprintf($template, $marker), $this->logStream->contents());
+    }
+
+    #[DataProvider('invisibleCharacterProvider')]
+    public function testLogWhenKeyHasInvisibleCharactersThenTheyAreEscaped(string $key, string $written): void
+    {
+        /** @Given a structured logger */
+        $logger = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->build();
+
+        /** @When logging a key with a character that a reader cannot see */
+        $logger->info(message: $key);
+
+        /** @Then the column shows it */
+        $template = 'key=%s data=[]';
+
+        self::assertStringContainsString(sprintf($template, $written), $this->logStream->contents());
     }
 
     public function testLogWhenTextIsNotUtf8ThenOnlyTheBadBytesAreReplaced(): void
@@ -589,6 +624,17 @@ final class PayloadTest extends TestCase
         self::assertStringContainsString('data={"plan":"[recursion]"}', $this->logStream->contents());
     }
 
+    public static function controlProvider(): iterable
+    {
+        yield 'delete' => ['text' => "a\u{7F}é", 'written' => 'a\u007fé'];
+        yield 'next line' => ['text' => "a\u{85}b", 'written' => 'a\u0085b'];
+        yield 'both kinds' => ['text' => "\u{7F}\u{80}", 'written' => '\u007f\u0080'];
+        yield 'last control' => ['text' => "\u{9F}", 'written' => '\u009f'];
+        yield 'first after them' => ['text' => "\u{A0}nº 1 ª", 'written' => "\u{A0}nº 1 ª"];
+        yield 'after a backslash' => ['text' => "\\\u{9B}", 'written' => '\\\\\u009b'];
+        yield 'emoji with a joiner' => ['text' => "👩\u{200D}🚀", 'written' => "👩\u{200D}🚀"];
+    }
+
     public static function identifierDataProvider(): array
     {
         return [
@@ -599,6 +645,13 @@ final class PayloadTest extends TestCase
             'float'  => ['identifier' => NAN],
             'object' => ['identifier' => new Serialized(content: 'a-1')]
         ];
+    }
+
+    public static function invisibleCharacterProvider(): iterable
+    {
+        yield 'direction' => ['key' => "a\u{202E}b", 'written' => 'a\u202eb'];
+        yield 'zero width' => ['key' => "a\u{200B}b", 'written' => 'a\u200bb'];
+        yield 'beyond four digits' => ['key' => "a\u{E0001}b", 'written' => 'a\udb40\udc01b'];
     }
 
     public static function unrepresentableDataProvider(): array

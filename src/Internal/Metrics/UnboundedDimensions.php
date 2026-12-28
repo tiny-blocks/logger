@@ -17,7 +17,7 @@ final readonly class UnboundedDimensions
 
     public function and(string ...$names): UnboundedDimensions
     {
-        return new UnboundedDimensions(names: array_merge($this->names, $names));
+        return new UnboundedDimensions(names: [...$this->names, ...array_values($names)]);
     }
 
     public function firstIn(array $dimensions): ?string

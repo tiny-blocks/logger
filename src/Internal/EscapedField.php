@@ -6,7 +6,7 @@ namespace TinyBlocks\Logger\Internal;
 
 final readonly class EscapedField
 {
-    private const string UNSAFE = '/[\p{Cc}\p{Z}]/u';
+    private const string UNSAFE = '/[\p{Cc}\p{Cf}\p{Z}]/u';
     private const string NOT_PLAIN = '/[^!-~]++/';
     private const array SHORT_FORMS = ["\n" => '\\n', "\r" => '\\r', "\t" => '\\t'];
 
@@ -21,9 +21,8 @@ final readonly class EscapedField
 
     public function toString(): string
     {
-        $template = '\\u%04x';
         $escaped = static fn(array $match): string => (
-            self::SHORT_FORMS[$match[0]] ?? sprintf($template, mb_ord($match[0], 'UTF-8'))
+            self::SHORT_FORMS[$match[0]] ?? UnicodeEscape::from(character: $match[0])->toString()
         );
 
         return (string)preg_replace_callback(

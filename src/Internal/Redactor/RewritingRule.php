@@ -6,23 +6,16 @@ namespace TinyBlocks\Logger\Internal\Redactor;
 
 final readonly class RewritingRule implements Rule
 {
-    public function __construct(private TextPattern $pattern)
-    {
-    }
+    private Outcome $outcome;
 
-    public function mentions(FieldName $field): bool
+    public function __construct(TextPattern $pattern)
     {
-        return false;
+        $this->outcome = Outcome::hidden(within: $this, rendering: $pattern);
     }
 
     public function outcomeOf(FieldName $field): Outcome
     {
-        return Outcome::hidden(
-            within: $this,
-            rendering: fn(bool|float|int|string $value): bool|float|int|string => is_string($value)
-                ? $this->pattern->rewrite(text: $value)
-                : $value
-        );
+        return $this->outcome;
     }
 
     public function coversNumbers(): bool

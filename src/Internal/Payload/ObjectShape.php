@@ -11,6 +11,6 @@ enum ObjectShape: string
 
     public function shape(mixed $written): mixed
     {
-        return $this === self::MAP && is_array($written) ? (object)$written : $written;
+        return $this === self::MAP && is_array($written) && array_is_list($written) ? (object)$written : $written;
     }
 }

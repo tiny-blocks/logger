@@ -6,18 +6,18 @@ namespace TinyBlocks\Logger\Internal\Redactor;
 
 final readonly class ScopedRule implements Rule
 {
-    public function __construct(private Rule $rule, private FieldMatcher $scope)
-    {
-    }
+    private Outcome $named;
+    private Outcome $others;
 
-    public function mentions(FieldName $field): bool
+    public function __construct(Rule $rule, private FieldMatcher $scope)
     {
-        return $this->scope->matches(field: $field);
+        $this->named = Outcome::kept(within: $rule);
+        $this->others = Outcome::kept(within: $this);
     }
 
     public function outcomeOf(FieldName $field): Outcome
     {
-        return Outcome::kept(within: $this->mentions(field: $field) ? $this->rule : $this);
+        return $this->scope->matches(field: $field) ? $this->named : $this->others;
     }
 
     public function coversNumbers(): bool

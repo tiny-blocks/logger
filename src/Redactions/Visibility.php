@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace TinyBlocks\Logger\Redactions;
 
 use TinyBlocks\Logger\Exceptions\NegativeVisibleLength;
+use TinyBlocks\Logger\Internal\Redactor\VisibleEdges;
+use TinyBlocks\Logger\Internal\Redactor\VisibleLocalPart;
+use TinyBlocks\Logger\Internal\Redactor\VisibleNothing;
 use TinyBlocks\Logger\Internal\Redactor\VisibleShape;
+use TinyBlocks\Logger\Internal\Redactor\VisibleWords;
 
 /**
  * How much of a redacted value survives the mask.
@@ -16,18 +20,8 @@ use TinyBlocks\Logger\Internal\Redactor\VisibleShape;
  */
 final readonly class Visibility
 {
-    private const int NO_CHARACTER = 0;
-
-    private function __construct(
-        private VisibleShape $shape,
-        private int $prefixLength,
-        private int $suffixLength
-    ) {
-        if (min($prefixLength, $suffixLength) < 0) {
-            $template = 'Visible length cannot be negative, got prefix %d and suffix %d.';
-
-            throw new NegativeVisibleLength(message: sprintf($template, $prefixLength, $suffixLength));
-        }
+    private function __construct(private VisibleShape $shape)
+    {
     }
 
     /**
@@ -37,11 +31,7 @@ final readonly class Visibility
      */
     public static function none(): Visibility
     {
-        return new Visibility(
-            shape: VisibleShape::NONE,
-            prefixLength: self::NO_CHARACTER,
-            suffixLength: self::NO_CHARACTER
-        );
+        return new Visibility(shape: new VisibleNothing());
     }
 
     /**
@@ -54,11 +44,7 @@ final readonly class Visibility
      */
     public static function edges(int $prefixLength = 0, int $suffixLength = 0): Visibility
     {
-        return new Visibility(
-            shape: VisibleShape::EDGES,
-            prefixLength: $prefixLength,
-            suffixLength: $suffixLength
-        );
+        return new Visibility(shape: new VisibleEdges(prefixLength: $prefixLength, suffixLength: $suffixLength));
     }
 
     /**
@@ -75,14 +61,14 @@ final readonly class Visibility
     public static function words(int $prefixLength = 0, int $suffixLength = 0): Visibility
     {
         return new Visibility(
-            shape: VisibleShape::WORDS,
-            prefixLength: $prefixLength,
-            suffixLength: $suffixLength
+            shape: new VisibleWords(
+                edges: new VisibleEdges(prefixLength: $prefixLength, suffixLength: $suffixLength)
+            )
         );
     }
 
     /**
-     * Creates a Visibility masking only what comes before the at sign, keeping the domain intact.
+     * Creates a Visibility masking only what comes before the last at sign, keeping the domain intact.
      *
      * <p>A value with no at sign is hidden whole, so a malformed address never leaks by falling
      * outside the rule.</p>
@@ -93,7 +79,9 @@ final readonly class Visibility
      */
     public static function localPart(int $prefixLength): Visibility
     {
-        return new Visibility(shape: VisibleShape::LOCAL_PART, prefixLength: $prefixLength, suffixLength: 0);
+        return new Visibility(
+            shape: new VisibleLocalPart(edges: new VisibleEdges(prefixLength: $prefixLength, suffixLength: 0))
+        );
     }
 
     /**
@@ -105,11 +93,6 @@ final readonly class Visibility
      */
     public function applyTo(Mask $mask, string $value): string
     {
-        return $this->shape->applyTo(
-            mask: $mask,
-            value: $value,
-            prefixLength: $this->prefixLength,
-            suffixLength: $this->suffixLength
-        );
+        return $this->shape->applyTo(mask: $mask, value: $value);
     }
 }

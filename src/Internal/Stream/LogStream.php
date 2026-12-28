@@ -26,6 +26,14 @@ final readonly class LogStream
 
     public function write(string $content): void
     {
-        fwrite($this->resource, $content);
+        $accepted = fwrite($this->resource, $content);
+
+        if (
+            $accepted !== false
+            && $accepted !== strlen($content)
+            && !@stream_get_meta_data($this->resource)['blocked']
+        ) {
+            new PendingText(content: $content, resource: $this->resource)->deliverFrom(offset: $accepted);
+        }
     }
 }

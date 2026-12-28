@@ -7,11 +7,7 @@ namespace TinyBlocks\Logger;
 use Psr\Log\LoggerTrait;
 use Stringable;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
-use TinyBlocks\Logger\Internal\CorrelationColumn;
-use TinyBlocks\Logger\Internal\LogFormatter;
-use TinyBlocks\Logger\Internal\Redactor\Protection;
-use TinyBlocks\Logger\Internal\Redactor\Redactions;
-use TinyBlocks\Logger\Internal\Stream\LogStream;
+use TinyBlocks\Logger\Internal\EntryWriter;
 
 /**
  * Structured logger that writes redacted, formatted log entries to a stream.
@@ -20,33 +16,21 @@ final readonly class StreamLogger implements Logger
 {
     use LoggerTrait;
 
-    private function __construct(
-        private LogStream $stream,
-        private LogFormatter $formatter,
-        private Protection $protection,
-        private ?Correlation $correlation,
-        private LogLevel $minimumLevel
-    ) {
+    private function __construct(private EntryWriter $writer, private ?Correlation $correlation)
+    {
     }
 
     /**
      * Creates a StreamLogger from what its builder describes.
      *
-     * @param StreamLoggerBuilder $builder The stream, correlation, template, component, level, and redactions.
+     * @param StreamLoggerBuilder $builder The stream, correlation, line format, component, level, and redactions.
      * @return StreamLogger The created logger instance.
      */
     public static function from(StreamLoggerBuilder $builder): StreamLogger
     {
-        $formatter = $builder->template === ''
-            ? LogFormatter::fromComponent(component: $builder->component)
-            : LogFormatter::fromTemplate(template: $builder->template, component: $builder->component);
-
         return new StreamLogger(
-            stream: LogStream::from(resource: $builder->stream),
-            formatter: $formatter,
-            protection: Protection::from(redactions: Redactions::createFrom(elements: $builder->redactions)),
-            correlation: $builder->correlation,
-            minimumLevel: $builder->minimumLevel
+            writer: EntryWriter::from(builder: $builder),
+            correlation: $builder->correlation
         );
     }
 
@@ -70,35 +54,16 @@ final readonly class StreamLogger implements Logger
      */
     public function log(mixed $level, string|Stringable $message, array $context = []): void
     {
-        $logLevel = LogLevel::fromPsrLevel(level: $level);
-
-        if (!$logLevel->isAtLeast(threshold: $this->minimumLevel)) {
-            return;
-        }
-
-        $payload = $this->protection->applyTo(payload: $context);
-        $formatted = $this->formatter->format(
-            key: (string)$message,
-            level: $logLevel,
-            payload: $payload,
-            correlation: CorrelationColumn::from(
-                context: $context,
-                payload: $payload,
-                correlation: $this->correlation
-            )
+        $this->writer->write(
+            level: $level,
+            context: $context,
+            message: $message,
+            correlation: $this->correlation
         );
-
-        $this->stream->write(content: $formatted);
     }
 
     public function withCorrelation(Correlation $correlation): StreamLogger
     {
-        return new StreamLogger(
-            stream: $this->stream,
-            formatter: $this->formatter,
-            protection: $this->protection,
-            correlation: $correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return new StreamLogger(writer: $this->writer, correlation: $correlation);
     }
 }

@@ -6,11 +6,12 @@ namespace TinyBlocks\Logger;
 
 use Psr\Log\LoggerTrait;
 use Stringable;
+use TinyBlocks\Logger\Exceptions\DuplicateMetricIdentifier;
+use TinyBlocks\Logger\Exceptions\RedactedDimension;
+use TinyBlocks\Logger\Exceptions\UnboundedDimension;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Internal\EntryWriter;
 use TinyBlocks\Logger\Internal\Metrics\MetricWriter;
-use TinyBlocks\Logger\Internal\Redactor\Protection;
-use TinyBlocks\Logger\Internal\Redactor\Redactions;
-use TinyBlocks\Logger\Internal\Stream\LogStream;
 use TinyBlocks\Logger\Metrics\Metric;
 use TinyBlocks\Logger\Metrics\MetricFormat;
 
@@ -18,7 +19,7 @@ use TinyBlocks\Logger\Metrics\MetricFormat;
  * A structured logger that also publishes metrics, on the same stream.
  *
  * <p>Two kinds of record travel here, and they never share a line. An entry is narrative and carries
- * a severity; a metric is a measurement and carries none, so a threshold raised to quiet the logs
+ * a severity. A metric is a measurement and carries none, so a threshold raised to quiet the logs
  * does not stop a series. What the logger knows about itself rides on both, which is what lets a
  * series be traced back to the surrounding entries.</p>
  * <p>Build a {@see StreamLogger} instead when nothing is measured. This type exists so that
@@ -30,8 +31,8 @@ final readonly class TelemetryLogger implements Logger
     use LoggerTrait;
 
     private function __construct(
-        private StreamLogger $logger,
-        private MetricWriter $writer,
+        private EntryWriter $entries,
+        private MetricWriter $metrics,
         private ?Correlation $correlation
     ) {
     }
@@ -44,16 +45,11 @@ final readonly class TelemetryLogger implements Logger
      */
     public static function from(TelemetryLoggerBuilder $builder): TelemetryLogger
     {
+        $entries = EntryWriter::from(builder: $builder->logger);
+
         return new TelemetryLogger(
-            logger: $builder->logger->build(),
-            writer: new MetricWriter(
-                format: $builder->format,
-                stream: LogStream::from(resource: $builder->logger->stream),
-                component: $builder->logger->component,
-                protection: Protection::from(
-                    redactions: Redactions::createFrom(elements: $builder->logger->redactions)
-                )
-            ),
+            entries: $entries,
+            metrics: $entries->metricWriter(format: $builder->format, component: $builder->logger->component),
             correlation: $builder->logger->correlation
         );
     }
@@ -82,25 +78,30 @@ final readonly class TelemetryLogger implements Logger
      */
     public function log(mixed $level, string|Stringable $message, array $context = []): void
     {
-        $this->logger->log($level, $message, $context);
+        $this->entries->write(
+            level: $level,
+            context: $context,
+            message: $message,
+            correlation: $this->correlation
+        );
     }
 
     /**
      * Writes a metric, in the shape the configured format renders it.
      *
      * @param Metric $metric The metric to write.
+     * @throws UnboundedDimension If the metric declares a dimension the format refuses.
+     * @throws RedactedDimension If a redaction covers the value of a dimension.
+     * @throws DuplicateMetricIdentifier If the metric or a dimension is named <code>component</code> or
+     * <code>correlation_id</code>, the two fields the logger fills.
      */
     public function metric(Metric $metric): void
     {
-        $this->writer->write(metric: $metric, correlation: $this->correlation);
+        $this->metrics->write(metric: $metric, correlation: $this->correlation);
     }
 
     public function withCorrelation(Correlation $correlation): TelemetryLogger
     {
-        return new TelemetryLogger(
-            logger: $this->logger->withCorrelation(correlation: $correlation),
-            writer: $this->writer,
-            correlation: $correlation
-        );
+        return new TelemetryLogger(entries: $this->entries, metrics: $this->metrics, correlation: $correlation);
     }
 }

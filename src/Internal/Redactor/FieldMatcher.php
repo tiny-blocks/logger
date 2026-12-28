@@ -28,7 +28,7 @@ final readonly class FieldMatcher
             $globs[] = Glob::from(pattern: $pattern)->toExpression();
         }
 
-        $template = '~\A(?:%s)\z~su';
+        $template = '~%s~su';
         $this->names = $names;
         $this->expression = $globs === [] ? '' : sprintf($template, implode('|', $globs));
     }

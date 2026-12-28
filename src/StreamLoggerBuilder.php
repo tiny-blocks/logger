@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger;
 
+use TinyBlocks\Logger\Internal\Line\EntryLine;
+use TinyBlocks\Logger\Internal\Line\JsonLine;
+use TinyBlocks\Logger\Internal\Line\TemplateLine;
 use TinyBlocks\Logger\Redactions\Redaction;
 
 /**
- * Fluent description of a StreamLogger: a stream, correlation, template, component, minimum level,
- * and redactions.
+ * Fluent description of a StreamLogger: a stream, correlation, line format, component, minimum
+ * level, and redactions.
  *
  * <p>Immutable, so every <code>with</code> returns a copy and the builder it came from still
  * describes what it described before.</p>
@@ -16,6 +19,7 @@ use TinyBlocks\Logger\Redactions\Redaction;
 final readonly class StreamLoggerBuilder
 {
     private function __construct(
+        public EntryLine $line,
         public mixed $stream,
         public string $template,
         public string $component,
@@ -33,6 +37,7 @@ final readonly class StreamLoggerBuilder
     public static function default(): StreamLoggerBuilder
     {
         return new StreamLoggerBuilder(
+            line: TemplateLine::from(template: ''),
             stream: null,
             template: '',
             component: '',
@@ -55,37 +60,28 @@ final readonly class StreamLoggerBuilder
     /**
      * Returns a copy of the builder with the stream replaced.
      *
+     * <p>The stream is checked when the first entry is written.</p>
+     *
      * @param mixed $stream The stream log entries are written to.
      * @return StreamLoggerBuilder A copy of the builder with the stream set.
      */
     public function withStream(mixed $stream): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $stream,
-            template: $this->template,
-            component: $this->component,
-            redactions: $this->redactions,
-            correlation: $this->correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return clone($this, ['stream' => $stream]);
     }
 
     /**
      * Returns a copy of the builder with the format template replaced.
+     *
+     * <p>The template is checked when the first entry is written. An empty text is the default template. The
+     * last of {@see withTemplate} and {@see withJsonLines} wins.</p>
      *
      * @param string $template The format template applied to every entry.
      * @return StreamLoggerBuilder A copy of the builder with the template set.
      */
     public function withTemplate(string $template): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $this->stream,
-            template: $template,
-            component: $this->component,
-            redactions: $this->redactions,
-            correlation: $this->correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return clone($this, ['line' => TemplateLine::from(template: $template), 'template' => $template]);
     }
 
     /**
@@ -96,14 +92,19 @@ final readonly class StreamLoggerBuilder
      */
     public function withComponent(string $component): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $this->stream,
-            template: $this->template,
-            component: $component,
-            redactions: $this->redactions,
-            correlation: $this->correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return clone($this, ['component' => $component]);
+    }
+
+    /**
+     * Returns a copy of the builder that writes every entry as one JSON object.
+     *
+     * <p>The last of {@see withTemplate} and {@see withJsonLines} wins.</p>
+     *
+     * @return StreamLoggerBuilder A copy of the builder writing JSON lines.
+     */
+    public function withJsonLines(): StreamLoggerBuilder
+    {
+        return clone($this, ['line' => JsonLine::create()]);
     }
 
     /**
@@ -114,14 +115,7 @@ final readonly class StreamLoggerBuilder
      */
     public function withRedactions(Redaction ...$redactions): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $this->stream,
-            template: $this->template,
-            component: $this->component,
-            redactions: array_merge($this->redactions, $redactions),
-            correlation: $this->correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return clone($this, ['redactions' => [...$this->redactions, ...array_values($redactions)]]);
     }
 
     /**
@@ -132,14 +126,7 @@ final readonly class StreamLoggerBuilder
      */
     public function withCorrelation(Correlation $correlation): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $this->stream,
-            template: $this->template,
-            component: $this->component,
-            redactions: $this->redactions,
-            correlation: $correlation,
-            minimumLevel: $this->minimumLevel
-        );
+        return clone($this, ['correlation' => $correlation]);
     }
 
     /**
@@ -150,13 +137,6 @@ final readonly class StreamLoggerBuilder
      */
     public function withMinimumLevel(LogLevel $minimumLevel): StreamLoggerBuilder
     {
-        return new StreamLoggerBuilder(
-            stream: $this->stream,
-            template: $this->template,
-            component: $this->component,
-            redactions: $this->redactions,
-            correlation: $this->correlation,
-            minimumLevel: $minimumLevel
-        );
+        return clone($this, ['minimumLevel' => $minimumLevel]);
     }
 }

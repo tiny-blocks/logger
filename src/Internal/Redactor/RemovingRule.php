@@ -6,18 +6,18 @@ namespace TinyBlocks\Logger\Internal\Redactor;
 
 final readonly class RemovingRule implements Rule
 {
+    private Outcome $named;
+    private Outcome $others;
+
     public function __construct(private FieldMatcher $fields)
     {
-    }
-
-    public function mentions(FieldName $field): bool
-    {
-        return $this->fields->matches(field: $field);
+        $this->named = Outcome::removed(within: $this);
+        $this->others = Outcome::kept(within: $this);
     }
 
     public function outcomeOf(FieldName $field): Outcome
     {
-        return $this->mentions(field: $field) ? Outcome::removed(within: $this) : Outcome::kept(within: $this);
+        return $this->fields->matches(field: $field) ? $this->named : $this->others;
     }
 
     public function coversNumbers(): bool

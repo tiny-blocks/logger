@@ -21,9 +21,11 @@ use TinyBlocks\Logger\Internal\Redactor\ComposedRedaction;
  */
 final readonly class FilterExpressionRedaction implements ComposedRedaction
 {
-    private const string PATTERN = '/((?<![^;,()=!<>\s])[^;,()=!<>\s]++(?:==|!=|=[a-z]{2,4}=)'
+    private const string PATTERN = '/((?<![^;,()=!<>\s])[^;,()=!<>\s]++'
+        . '(?:==|!=|=[a-z]{1,32}=(?!=)(?:(?:in|out|like|[lg][te])=)?+)'
         . '|(?:\A\(*+|\G\)*+(?:[;,]|\s++(?:and|or)\s++)\(*+)[\w.\-]++(?<=\w)[<>]=?+'
         . '(?=(?:(?&quoted)|[^;,()<>=\s]++)(?:[;,)]|\s++(?:and|or)\s|\z)))'
+        . '(?:(?<=[a-z]=)(?:[a-z]*+=)*+)?+'
         . '(?:\((?:\s*+(?&quoted)?+[^,)]*+,)*+\s*+(?&quoted)?+[^,)]*+\)?+|(?&quoted)?+[^;,()\s]*+)'
         . '(?(DEFINE)(?<quoted>"(?:[^"\\\\]++|\\\\.?)*+(?:"|\z)|\'(?:[^\'\\\\]++|\\\\.?)*+(?:\'|\z)))/is';
 

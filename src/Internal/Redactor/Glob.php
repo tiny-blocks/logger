@@ -6,59 +6,51 @@ namespace TinyBlocks\Logger\Internal\Redactor;
 
 final readonly class Glob
 {
-    private const string TOKENS = '/(?<any>\*+)|(?<one>\?)'
-        . '|\[(?<negation>[!^]?)(?<members>(?:\[:\w+:]|[^]]|](?!\z))(?:\[:\w+:]|[^]])*)]'
-        . '|\\\\(?<escaped>.)|(?<literal>[^*?[\\\\]+|.)/s';
-    private const string BOUNDARY = "\0";
-    private const string SEPARATORS = '/\A-|-\z|[. ]/';
-    private const string UNMATCHABLE = '(?!)';
+    private const string ANY_TEXT = '*';
+    private const string SHELL_SYNTAX = '?[\\';
 
-    private function __construct(private string $expression)
+    private function __construct(private array $segments)
     {
     }
 
     public static function from(string $pattern): Glob
     {
-        $character = '%s%s';
-        $translated = preg_replace_callback(
-            self::TOKENS,
-            static fn(array $token): string => match (true) {
-                isset($token['any'])     => self::BOUNDARY,
-                isset($token['one'])     => '.',
-                isset($token['members']) => sprintf(
-                    '[%s%s]',
-                    $token['negation'] === '' ? '' : '^',
-                    addcslashes(preg_replace(self::SEPARATORS, '_', strtolower($token['members'])), '\\^~')
-                ),
-                default                  => preg_quote(
-                    FieldName::from(key: sprintf($character, $token['escaped'], $token['literal']))->value,
-                    '~'
-                )
-            },
-            $pattern,
-            flags: PREG_UNMATCHED_AS_NULL
-        );
-        $segments = explode(self::BOUNDARY, $translated);
-        $template = '%s%s.*%s';
-        $anywhere = '(?>.*?%s)';
-        $head = array_shift($segments);
-        $tail = array_pop($segments);
-
-        if (is_null($tail)) {
-            return new Glob(expression: $head);
+        if (strpbrk($pattern, self::SHELL_SYNTAX) !== false) {
+            return new Glob(segments: ShellPattern::from(pattern: $pattern)->segments());
         }
 
-        $middle = array_map(static fn(string $segment): string => sprintf($anywhere, $segment), $segments);
-
-        return new Glob(expression: sprintf($template, $head, implode('', $middle), $tail));
+        return new Glob(segments: array_map(
+            static fn(string $literal): string => preg_quote($literal, '~'),
+            explode(self::ANY_TEXT, FieldName::from(key: $pattern)->value)
+        ));
     }
 
     public function toExpression(): string
     {
-        $template = '~%s~su';
+        $count = count($this->segments);
+        $head = array_first($this->segments);
+        $tail = array_last($this->segments);
 
-        return @preg_match(sprintf($template, $this->expression), '') === false
-            ? self::UNMATCHABLE
-            : $this->expression;
+        if ($count === 1) {
+            $template = '\A%s\z';
+
+            return sprintf($template, $head);
+        }
+
+        $middle = array_slice($this->segments, 1, -1);
+
+        if ($count === 3 && $head === '' && $tail === '') {
+            return $middle[0];
+        }
+
+        $anywhere = '(?>.*?%s)';
+        $template = '\A%s%s.*%s\z';
+
+        return sprintf(
+            $template,
+            $head,
+            implode('', array_map(static fn(string $segment): string => sprintf($anywhere, $segment), $middle)),
+            $tail
+        );
     }
 }

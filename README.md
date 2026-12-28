@@ -15,6 +15,7 @@
         - [withStream](#withstream)
         - [withMinimumLevel](#withminimumlevel)
         - [withTemplate](#withtemplate)
+        - [withJsonLines](#withjsonlines)
         - [withRedactions](#withredactions)
     + [Correlating](#correlating)
         - [withCorrelation](#withcorrelation)
@@ -111,6 +112,9 @@ other value.
 The message is the key of the event. Use a short and fixed one, such as `order.placed`, and put what varies in the
 context, so the entries of one event can be found together. Placeholders such as `{id}` are not replaced.
 
+An entry has no size limit, and some log drivers split a line above 16 KB, so log identifiers and counts instead of
+whole lists.
+
 **Redactions apply to the context only.** The message is written as it is, so never put sensitive data in it.
 
 #### Exceptions in the context
@@ -139,7 +143,7 @@ the rest of the entry is written.
 | An object whose `jsonSerialize()` raises  | `[Acme\Order raised LogicException]` |
 | A value that contains itself              | `[recursion]`                        |
 | A level nested deeper than 64             | `[too deep]`                         |
-| An object repeated more than 10,000 times | `[repeated too many times]`          |
+| Objects repeated over 10,000 times in all | `[repeated too many times]`          |
 
 ### Configuring
 
@@ -193,8 +197,20 @@ $custom->info(message: 'custom.event', context: ['value' => 42]);
 # [2026-02-21T16:00:00+00:00]  |  | INFO | custom.event | {"value":42}
 ```
 
-In any template, spaces and control characters in the component, the correlation id, and the key are escaped, as in
-`\u0020`, so a value cannot imitate another part of the line.
+In any template, spaces, control characters, and invisible characters in the component, the correlation id, and the key
+are escaped, as in `\u0020`, so a value cannot imitate another part of the line.
+
+#### withJsonLines
+
+Writes each entry as one JSON object, for the platforms that find the fields of a line by themselves. The last of
+`withTemplate` and `withJsonLines` wins.
+
+```php
+$json = StreamLogger::builder()->withJsonLines()->build();
+$json->info(message: 'order.placed', context: ['orderId' => 42]);
+# {"time":"2026-02-21T16:00:00.123+00:00","component":"","correlation_id":"","level":"INFO","key":"order.placed",
+# "data":{"orderId":42}}
+```
 
 #### withRedactions
 
@@ -267,14 +283,15 @@ Every redaction that takes `fields` finds them by these rules:
 | The spelling does not count.           | `postal_code` covers `postalCode` and `POSTAL-CODE`, but not `postalcode`. |
 | `*` stands for any text.               | `*_name` covers `client_name` and `holderName`, but not `name`.            |
 | A number is masked as text.            | `document` hides `12345678900` as it hides `'12345678900'`.                |
-| Every value of a list is masked.       | `phone` hides both values of `['phone' => ['119', '118']]`.                |
+| Every value of a list is masked.       | `phone` hides both values of `['phone' => ['1199887766', '1188776655']]`.  |
 | An object with fields is hidden whole. | `credentials` hides `['credentials' => $signIn]`.                          |
 
 A redaction reads the public properties of an object, or what its `jsonSerialize()` returns. A pattern covers fields
 that are added later and nobody remembers to declare.
 
-**When a covered field holds an array with text keys, its values are not masked.** Only the keys inside it that match
-are. To hide all of them, combine [under](#under) and [keeping](#keeping):
+**When a covered field holds an array with text keys, only [SecretRedaction](#secretredaction) hides all its values.**
+The other redactions mask only the keys inside it that match, and so does the default `SecretRedaction` under
+`credentials`. To hide all of them, combine [under](#under) and [keeping](#keeping):
 
 ```php
 $credentials = GenericRedaction::under(parent: 'credentials', redaction: GenericRedaction::keeping(fields: []));
@@ -304,13 +321,18 @@ The option of `from` is `visiblePrefixLength` where the start is visible, and `v
 `BirthDateRedaction` keeps the first four characters, which are the year in `1990-07-21`. For dates that do not start
 with the year, pass `visiblePrefixLength: 0`. `PostalCodeRedaction` does not cover a field named only `zip`.
 
+**A value that is not longer than its visible part is written whole.** For short values, show fewer characters.
+
 Raises `NegativeVisibleLength` when the visible length is negative.
 
 #### SecretRedaction
 
-Hides credentials whole, with a mask of eight characters that does not reveal the length. `default()` covers any field
-whose name contains `token`, `secret`, `cookie`, `passwd`, `password`, `passphrase`, `api_key`, `apikey`, `private_key`,
-`privatekey`, `credentials`, or `authorization`.
+Hides credentials whole, with a mask of eight characters that does not reveal the length. `default()` covers:
+
+- Any field whose name contains `token`, `secret`, `cookie`, `passwd`, `password`, `passphrase`, `api_key`, `apikey`,
+  `private_key`, `privatekey`, `access_key`, `signing_key`, `encryption_key`, `credentials`, or `authorization`.
+- Any field whose name ends with `_pwd` or `credential`.
+- The fields `pwd`, `passcode`, `jwt`, `bearer`, `otp`, `cvv`, `cvc`, and `phpsessid`.
 
 ```php
 SecretRedaction::default()->redact(payload: ['X-Api-Key' => 'ak-1']); # ['X-Api-Key' => '********']
@@ -384,12 +406,12 @@ $cards->redact(payload: ['card' => '4111111111111111']); # ['card' => '4111*****
 | `Visibility::localPart(prefixLength: 2)`              | The start of an email, and its domain. | `ad*@example.com` |
 
 The examples are `Ada Lovelace` and `ada@example.com` with `Mask::proportional()`. Raises `NegativeVisibleLength` when a
-length is negative.
+visible length is negative, and `NegativeMaskLength` when the length of a mask is.
 
 #### keeping
 
-Masks every field except the ones you name, so a field added later is hidden until it is allowed. The mask is
-`Mask::fixed()` when omitted.
+Masks every field except the ones you name, so a field added later is hidden until it is allowed. A list under an
+allowed field stays readable too. The mask is `Mask::fixed()` when omitted.
 
 ```php
 $address = GenericRedaction::keeping(fields: ['city'], mask: Mask::fixed(length: 3));
@@ -530,6 +552,9 @@ $metric = $metric->withField(name: 'tenant_id', value: 'abc-123')->withDimension
 Both raise `BlankMetricIdentifier` when the name is empty, and `DuplicateMetricIdentifier` when two of the metric, a
 field, and a dimension have the same name. `withoutFields` returns the metric without its fields.
 
+The logger fills the fields `component` and `correlation_id`, and keeps the ones of the metric only when it has none.
+`EmbeddedMetricFormat` fills `_aws`. Give no metric or dimension one of these three names.
+
 #### Refused dimensions
 
 `metric` refuses two kinds of dimension:
@@ -546,6 +571,17 @@ TelemetryLogger::builder(format: $format)->build()->metric(metric: $metric); # R
 ```
 
 Write the value with `withField` instead.
+
+**CloudWatch does not publish a metric that breaks one of its limits, and nothing is raised.** Watch the metric
+`EMFValidationErrors` in the namespace `AWS/Logs`, which counts these errors.
+
+| Part of the metric   | Limit in CloudWatch                                             |
+|----------------------|-----------------------------------------------------------------|
+| Name and namespace   | 1 to 255 printable ASCII characters.                            |
+| Value                | From -2^360 to 2^360, without `NAN` and `INF`.                  |
+| Dimensions           | Up to 30.                                                       |
+| Name of a dimension  | 1 to 250 printable ASCII characters, the first one not a colon. |
+| Value of a dimension | 1 to 1,024 printable ASCII characters, not only spaces.         |
 
 #### Other metric backends
 
@@ -616,8 +652,9 @@ $entry->correlation; # null
 ### 01. Why did a sensitive value reach the log with a redaction configured?
 
 The usual reasons are: the value was in the message, the name of the field is not covered, the covered field holds an
-array with text keys, or the value was inside a longer text. See [Field names](#field-names), and use
-[replacing](#replacing) for text.
+array with text keys, the value was inside a longer text, the value was not longer than its visible part, or it was a
+key and not a value. See [Field names](#field-names), and use [replacing](#replacing) for text. No redaction reaches a
+key, so log a list of entries and not an array by document or by email.
 
 ### 02. Should a field be masked, removed, or allowed?
 
@@ -634,7 +671,7 @@ Yes, except in `SecretRedaction` and in the redactions with `Mask::fixed()`. Whe
 
 ### 04. Why is a metric not written inside an entry?
 
-CloudWatch reads a metric only from a line that is a JSON object, and an entry starts with the time and the component.
+CloudWatch reads a metric only from a JSON line in the shape of its format, and an entry has a shape of its own.
 The component and the correlation id on both lines tell which entries surround a metric.
 
 ## License
