@@ -2,8 +2,6 @@
 
 [![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/tiny-blocks/logger/blob/main/LICENSE)
 
-Documentation: [tiny-blocks.github.io/logger](https://tiny-blocks.github.io/logger/)
-
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
@@ -56,6 +54,8 @@ sensitive data before the line is written, and publishes metrics on the same str
 
 It writes to a stream, `STDERR` by default, and leaves storage, rotation, and delivery to the platform that collects the
 output.
+
+Documentation: [tiny-blocks.github.io/logger](https://tiny-blocks.github.io/logger/)
 
 ## Installation
 
