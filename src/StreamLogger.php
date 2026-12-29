@@ -6,7 +6,9 @@ namespace TinyBlocks\Logger;
 
 use Psr\Log\LoggerTrait;
 use Stringable;
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\Internal\EntryWriter;
 
 /**
@@ -25,6 +27,8 @@ final readonly class StreamLogger implements Logger
      *
      * @param StreamLoggerBuilder $builder The stream, correlation, line format, component, level, and redactions.
      * @return StreamLogger The created logger instance.
+     * @throws UnwritableStream If the stream is not an open and writable stream.
+     * @throws MalformedTemplate If the format template can never be rendered.
      */
     public static function from(StreamLoggerBuilder $builder): StreamLogger
     {

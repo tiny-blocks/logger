@@ -6,13 +6,16 @@ namespace TinyBlocks\Logger\Internal\Line;
 
 use DateTimeImmutable;
 use DateTimeInterface;
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Internal\CorrelationColumn;
 use TinyBlocks\Logger\Internal\EncodedPayload;
 use TinyBlocks\Logger\Internal\EscapedField;
 use TinyBlocks\Logger\LogLevel;
+use ValueError;
 
 final readonly class TemplateLine implements EntryLine
 {
+    private const array SAMPLE_COLUMNS = ['', '', '', '', '', ''];
     private const string DEFAULT_TEMPLATE = "%s component=%s correlation_id=%s level=%s key=%s data=%s\n";
 
     private function __construct(private string $template, private string $component)
@@ -39,6 +42,12 @@ final readonly class TemplateLine implements EntryLine
 
     public function withComponent(string $component): TemplateLine
     {
+        try {
+            vsprintf($this->template, self::SAMPLE_COLUMNS);
+        } catch (ValueError $failure) {
+            throw new MalformedTemplate(format: $this->template, previous: $failure);
+        }
+
         return new TemplateLine(
             template: $this->template,
             component: EscapedField::fromWord(value: $component)->toString()

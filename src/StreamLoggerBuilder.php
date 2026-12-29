@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger;
 
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\Internal\Line\EntryLine;
 use TinyBlocks\Logger\Internal\Line\JsonLine;
 use TinyBlocks\Logger\Internal\Line\TemplateLine;
@@ -51,6 +53,8 @@ final readonly class StreamLoggerBuilder
      * Builds a StreamLogger from what the builder describes.
      *
      * @return StreamLogger The configured logger instance.
+     * @throws UnwritableStream If the stream is not an open and writable stream.
+     * @throws MalformedTemplate If the format template can never be rendered.
      */
     public function build(): StreamLogger
     {
@@ -60,9 +64,9 @@ final readonly class StreamLoggerBuilder
     /**
      * Returns a copy of the builder with the stream replaced.
      *
-     * <p>The stream is checked when the first entry is written.</p>
+     * <p>The stream is checked by {@see StreamLoggerBuilder::build()}. Null is the standard error.</p>
      *
-     * @param mixed $stream The stream log entries are written to.
+     * @param mixed $stream The open and writable stream log entries are written to.
      * @return StreamLoggerBuilder A copy of the builder with the stream set.
      */
     public function withStream(mixed $stream): StreamLoggerBuilder
@@ -73,8 +77,8 @@ final readonly class StreamLoggerBuilder
     /**
      * Returns a copy of the builder with the format template replaced.
      *
-     * <p>The template is checked when the first entry is written. An empty text is the default template. The
-     * last of {@see withTemplate} and {@see withJsonLines} wins.</p>
+     * <p>The template is checked by {@see StreamLoggerBuilder::build()}. An empty text is the default template.
+     * The last of {@see withTemplate} and {@see withJsonLines} wins.</p>
      *
      * @param string $template The format template applied to every entry.
      * @return StreamLoggerBuilder A copy of the builder with the template set.

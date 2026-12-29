@@ -7,7 +7,9 @@ namespace Test\TinyBlocks\Logger\Unit;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TinyBlocks\Logger\Correlation;
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\Logger;
 use TinyBlocks\Logger\Redactions\DocumentRedaction;
 use TinyBlocks\Logger\Redactions\EmailRedaction;
@@ -350,6 +352,23 @@ final class StreamLoggerTest extends TestCase
         self::assertStringNotContainsString('component=', $output);
     }
 
+    #[DataProvider('unusualTemplatesDataProvider')]
+    public function testLogWhenTemplateIsUnusualThenTheLineFollowsIt(string $template, string $expected): void
+    {
+        /** @Given a logger with a template that does not name each column once */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withTemplate(template: $template)
+            ->withComponent(component: 'orders')
+            ->build();
+
+        /** @When logging an entry */
+        $logger->info(message: 'order.placed');
+
+        /** @Then the line has only what the template asks for */
+        self::assertSame($expected, $this->logStream->contents());
+    }
+
     public function testRedactWhenDocumentFieldThenMasksAllButSuffix(): void
     {
         /** @Given a structured logger with document redaction */
@@ -645,6 +664,19 @@ final class StreamLoggerTest extends TestCase
         self::assertInstanceOf(Logger::class, $logger);
     }
 
+    #[DataProvider('writableStreamsDataProvider')]
+    public function testBuildWhenStreamCanBeWrittenThenTheLoggerIsCreated(mixed $stream): void
+    {
+        /** @Given a builder described with an open stream */
+        $builder = StreamLogger::builder()->withStream(stream: $stream);
+
+        /** @When building the logger */
+        $logger = $builder->build();
+
+        /** @Then the stream is accepted */
+        self::assertInstanceOf(StreamLogger::class, $logger);
+    }
+
     public function testRedactWhenNestedAndScalarAtSameLevelThenMasksBoth(): void
     {
         /** @Given a structured logger with document redaction */
@@ -689,6 +721,20 @@ final class StreamLoggerTest extends TestCase
             'data={"password":"********","document":"*********00"}',
             $this->logStream->contents()
         );
+    }
+
+    #[DataProvider('unwritableStreamsDataProvider')]
+    public function testBuildWhenStreamCannotBeWrittenThenUnwritableStream(mixed $stream, string $received): void
+    {
+        /** @Given a builder described with something that no line can be written to */
+        $builder = StreamLogger::builder()->withStream(stream: $stream);
+
+        /** @Then an exception telling what was received is raised */
+        $this->expectException(UnwritableStream::class);
+        $this->expectExceptionMessage(sprintf('A logger needs an open and writable stream, got <%s>.', $received));
+
+        /** @When building the logger */
+        $builder->build();
     }
 
     public function testRedactWhenCustomMaskLengthThenMaskMatchesThatWidth(): void
@@ -938,6 +984,22 @@ final class StreamLoggerTest extends TestCase
         self::assertStringContainsString('template-service', $output);
     }
 
+    #[DataProvider('malformedTemplatesDataProvider')]
+    public function testBuildWhenTemplateCannotBeRenderedThenMalformedTemplate(string $template): void
+    {
+        /** @Given a builder described with a template that can never be rendered */
+        $builder = StreamLogger::builder()->withStream(stream: $this->logStream->handle())->withTemplate(
+            template: $template
+        );
+
+        /** @Then an exception that shows the template is raised */
+        $this->expectException(MalformedTemplate::class);
+        $this->expectExceptionMessage(sprintf('The template <%s> is not a format for up to six texts.', $template));
+
+        /** @When building the logger */
+        $builder->build();
+    }
+
     public function testLogWhenContextDerivedThenContextualWritesCorrelationId(): void
     {
         /** @Given a structured logger */
@@ -1072,6 +1134,26 @@ final class StreamLoggerTest extends TestCase
         self::assertStringNotContainsString('*', $output);
     }
 
+    public function testBuildWhenStandardErrorCannotBeOpenedThenUnwritableStream(): void
+    {
+        /** @Given a process that cannot open its standard error */
+        stream_wrapper_unregister('php');
+
+        /** @And a handler that receives the warning of PHP and brings the streams back */
+        set_error_handler(static fn(): bool => stream_wrapper_restore('php'));
+
+        /** @Then an exception is raised */
+        $this->expectException(UnwritableStream::class);
+        $this->expectExceptionMessage('A logger needs an open and writable stream, got <bool>.');
+
+        try {
+            /** @When building a logger without a stream */
+            StreamLogger::builder()->build();
+        } finally {
+            restore_error_handler();
+        }
+    }
+
     public function testRedactWhenDocumentShorterThanVisibleThenLeavesValueIntact(): void
     {
         /** @Given a structured logger with document redaction configured to show 10 characters */
@@ -1135,6 +1217,22 @@ final class StreamLoggerTest extends TestCase
 
         self::assertStringNotContainsString('my-secret-value', $output);
         self::assertStringContainsString('correlation_id=ctx-preserve', $output);
+    }
+
+    public function testBuildWhenJsonLinesReplaceAMalformedTemplateThenTheLineIsJson(): void
+    {
+        /** @Given a logger whose malformed template gave place to JSON lines */
+        $logger = StreamLogger::builder()
+            ->withStream(stream: $this->logStream->handle())
+            ->withTemplate(template: '%z')
+            ->withJsonLines()
+            ->build();
+
+        /** @When logging an entry */
+        $logger->info(message: 'order.placed');
+
+        /** @Then the entry is written as JSON */
+        self::assertJson($this->logStream->contents());
     }
 
     public function testRedactWhenScalarsFollowNestedArrayThenMasksAllAndKeepsStatus(): void
@@ -1339,6 +1437,43 @@ final class StreamLoggerTest extends TestCase
         ];
     }
 
+    public static function writableStreamsDataProvider(): array
+    {
+        $file = tempnam(sys_get_temp_dir(), 'log');
+        $sockets = (array)stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $address = stream_socket_get_name($server, false);
+
+        return [
+            'no stream'                     => [null],
+            'standard output'               => [STDOUT],
+            'standard error'                => [STDERR],
+            'standard output by name'       => [fopen('php://stdout', 'wb')],
+            'standard error by name'        => [fopen('php://stderr', 'ab')],
+            'standard error for reading'    => [fopen('php://stderr', 'r')],
+            'the output of PHP'             => [fopen('php://output', 'w')],
+            'a memory stream'               => [fopen('php://memory', 'r+')],
+            'a temporary stream'            => [fopen('php://temp/maxmemory:1024', 'w+b')],
+            'a filtered file'               => [fopen(sprintf('php://filter/string.rot13/resource=%s', $file), 'w')],
+            'a file replaced'               => [fopen($file, 'w')],
+            'a file replaced, closed later' => [fopen($file, 'we')],
+            'a file replaced, as text'      => [fopen($file, 'wt')],
+            'a file appended'               => [fopen($file, 'ab')],
+            'a file appended and read'      => [fopen($file, 'a+')],
+            'a file kept'                   => [fopen($file, 'c')],
+            'a file read and written'       => [fopen($file, 'rb+')],
+            'a new file'                    => [fopen(sprintf('%s.new', $file), 'x')],
+            'a compressed file'             => [gzopen($file, 'wb9')],
+            'a pipe'                        => [popen('cat > /dev/null', 'w')],
+            'a socket'                      => [$sockets[0]],
+            'a connection'                  => [stream_socket_client(sprintf('tcp://%s', $address))],
+            'a persistent connection'       => [pfsockopen(sprintf('tcp://%s', $address))],
+            'a stream of the application'   => [ApplicationStream::openedWith(mode: 'w')],
+            'one that ignores its mode'     => [ApplicationStream::openedWith(mode: 'r')],
+            'one with a mode of its own'    => [ApplicationStream::openedWith(mode: 'log')]
+        ];
+    }
+
     public static function repeatedArgumentDataProvider(): array
     {
         return [
@@ -1350,6 +1485,50 @@ final class StreamLoggerTest extends TestCase
                 'first'  => ['privacy' => SecretRedaction::default()],
                 'second' => ['privacy' => DocumentRedaction::default()]
             ]
+        ];
+    }
+
+    public static function unusualTemplatesDataProvider(): array
+    {
+        return [
+            'no column'                 => ['entry;', 'entry;'],
+            'fewer columns'             => ["%.0s%s\n", "orders\n"],
+            'columns by number'         => ['%4$s %5$s', 'INFO order.placed'],
+            'a column twice'            => ['%2$s %2$s', 'orders orders'],
+            'a padded column'           => ['%2$-8s|%4$\'*6s', 'orders  |**INFO'],
+            'a percent sign'            => ['%2$s 100%%', 'orders 100%'],
+            'a column read as a number' => ['%2$d', '0']
+        ];
+    }
+
+    public static function unwritableStreamsDataProvider(): array
+    {
+        $closed = InMemoryStream::create();
+        $closed->close();
+
+        return [
+            'a text'                        => ['php://stdout', 'string'],
+            'a number'                      => [5, 'int'],
+            'a failed opening'              => [false, 'bool'],
+            'a closed stream'               => [$closed->handle(), 'resource (closed)'],
+            'a stream context'              => [stream_context_create(), 'resource (stream-context)'],
+            'a directory'                   => [opendir(__DIR__), 'read-only stream'],
+            'a file open for reading'       => [fopen(__FILE__, 'r'), 'read-only stream'],
+            'a binary file for reading'     => [fopen(__FILE__, 'rb'), 'read-only stream'],
+            'a memory stream for reading'   => [fopen('php://memory', 'r'), 'read-only stream'],
+            'the output of another command' => [popen('true', 'r'), 'read-only stream']
+        ];
+    }
+
+    public static function malformedTemplatesDataProvider(): array
+    {
+        return [
+            'seven columns'               => ['%s %s %s %s %s %s %s'],
+            'a seventh column by number'  => ['%7$s'],
+            'a column numbered zero'      => ['%0$s'],
+            'an unknown directive'        => ['%s %z'],
+            'a percent sign at the end'   => ['%s 100%'],
+            'a width taken from a column' => ['%*d']
         ];
     }
 }

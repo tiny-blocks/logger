@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Line;
 
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Internal\CorrelationColumn;
 use TinyBlocks\Logger\LogLevel;
 
@@ -28,6 +29,7 @@ interface EntryLine
      *
      * @param string $component The component name identifying the log source.
      * @return EntryLine A copy with the component set.
+     * @throws MalformedTemplate If the line follows a template that can never be rendered.
      */
     public function withComponent(string $component): EntryLine;
 }
