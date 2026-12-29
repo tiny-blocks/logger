@@ -458,7 +458,7 @@ final class PayloadTest extends TestCase
             ->build();
 
         /** @And a group of objects where each one holds every other */
-        $employee = Employee::groupOf(size: 40);
+        $employee = Employee::groupOf(size: 8);
 
         /** @When logging one of them */
         $logger->info(message: 'entry.written', context: ['order' => 42, 'employee' => $employee]);

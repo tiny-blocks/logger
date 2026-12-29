@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger;
 
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\Metrics\MetricFormat;
 use TinyBlocks\Logger\Redactions\Redaction;
 
@@ -34,6 +36,8 @@ final readonly class TelemetryLoggerBuilder
      * Builds a TelemetryLogger from what the builder describes.
      *
      * @return TelemetryLogger The configured logger instance.
+     * @throws UnwritableStream If the stream is not an open and writable stream.
+     * @throws MalformedTemplate If the format template can never be rendered.
      */
     public function build(): TelemetryLogger
     {
@@ -43,9 +47,9 @@ final readonly class TelemetryLoggerBuilder
     /**
      * Returns a copy of the builder with the stream replaced.
      *
-     * <p>The stream is checked when the first entry or metric is written.</p>
+     * <p>The stream is checked by {@see TelemetryLoggerBuilder::build()}. Null is the standard error.</p>
      *
-     * @param mixed $stream The stream both records are written to.
+     * @param mixed $stream The open and writable stream both records are written to.
      * @return TelemetryLoggerBuilder A copy of the builder with the stream set.
      */
     public function withStream(mixed $stream): TelemetryLoggerBuilder
@@ -59,8 +63,8 @@ final readonly class TelemetryLoggerBuilder
     /**
      * Returns a copy of the builder with the format template replaced.
      *
-     * <p>The template is checked when the first entry is written. An empty text is the default template. The
-     * last of {@see withTemplate} and {@see withJsonLines} wins.</p>
+     * <p>The template is checked by {@see TelemetryLoggerBuilder::build()}. An empty text is the default
+     * template. The last of {@see withTemplate} and {@see withJsonLines} wins.</p>
      *
      * @param string $template The format template applied to every entry.
      * @return TelemetryLoggerBuilder A copy of the builder with the template set.

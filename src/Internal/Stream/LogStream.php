@@ -13,15 +13,11 @@ final readonly class LogStream
         $this->resource = $resource;
     }
 
-    public static function from(mixed $resource = null): LogStream
+    public static function from(mixed $resource): LogStream
     {
-        if (!is_null($resource)) {
-            return new LogStream(resource: $resource);
-        }
+        $stream = WritableStream::from(resource: ($resource ?? fopen('php://stderr', 'wb')));
 
-        $fallback = fopen('php://stderr', 'wb');
-
-        return new LogStream(resource: $fallback);
+        return new LogStream(resource: $stream->resource);
     }
 
     public function write(string $content): void

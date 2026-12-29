@@ -166,6 +166,10 @@ Sets the open stream that receives the lines. It is `STDERR` when omitted.
 $printer = StreamLogger::builder()->withStream(stream: fopen('php://stdout', 'wb'))->build();
 ```
 
+`build` raises `UnwritableStream` when it is not an open stream, such as the `false` of an `fopen` that failed or the path
+of a file, and when the stream was opened only for reading. **A line that cannot be written later, on a full disk for
+example, is lost with a PHP notice and no exception.**
+
 #### withMinimumLevel
 
 Discards the entries below a level. It is `LogLevel::DEBUG` when omitted, which writes everything.
@@ -189,13 +193,16 @@ LogLevel::DEBUG->severity();                                 # 0, up to 7 for EM
 #### withTemplate
 
 Sets the format of the line. It is a `sprintf` template with six texts, in this order: time, component, correlation id,
-level, key, and data. End it with a line break, since none is added.
+level, key, and data. End it with a line break, since none is added, and write a percent sign as `%%`.
 
 ```php
 $custom = StreamLogger::builder()->withTemplate(template: "[%s] %s | %s | %s | %s | %s\n")->build();
 $custom->info(message: 'custom.event', context: ['value' => 42]);
 # [2026-02-21T16:00:00+00:00]  |  | INFO | custom.event | {"value":42}
 ```
+
+An empty text is the default format. A template can use fewer texts, or name them by position, such as `%4$s`. `build`
+raises `MalformedTemplate` when it asks for more than six, or has a directive that `sprintf` does not know.
 
 The key keeps its spaces, so it can be a sentence. Control and invisible characters are escaped, and so is every space
 in the component and in the correlation id. In the key, only the space before a word with an equals sign is escaped, as

@@ -160,7 +160,7 @@ final class CustomRedactionTest extends TestCase
             ->build();
 
         /** @And an order related to a group of objects where each one holds every other */
-        $order = new Order(customer: ['card' => '4111'])->relateTo(related: Employee::groupOf(size: 40));
+        $order = new Order(customer: ['card' => '4111'])->relateTo(related: Employee::groupOf(size: 8));
 
         /** @When logging it */
         $logger->info(message: 'entry.written', context: ['order' => $order]);

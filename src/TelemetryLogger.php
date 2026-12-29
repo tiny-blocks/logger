@@ -7,9 +7,11 @@ namespace TinyBlocks\Logger;
 use Psr\Log\LoggerTrait;
 use Stringable;
 use TinyBlocks\Logger\Exceptions\DuplicateMetricIdentifier;
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Exceptions\RedactedDimension;
 use TinyBlocks\Logger\Exceptions\UnboundedDimension;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\Internal\EntryWriter;
 use TinyBlocks\Logger\Internal\Metrics\MetricWriter;
 use TinyBlocks\Logger\Metrics\Metric;
@@ -42,6 +44,8 @@ final readonly class TelemetryLogger implements Logger
      *
      * @param TelemetryLoggerBuilder $builder The metric format, plus everything the log side takes.
      * @return TelemetryLogger The created logger instance.
+     * @throws UnwritableStream If the stream is not an open and writable stream.
+     * @throws MalformedTemplate If the format template can never be rendered.
      */
     public static function from(TelemetryLoggerBuilder $builder): TelemetryLogger
     {

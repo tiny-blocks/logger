@@ -11,8 +11,10 @@ use Test\TinyBlocks\Logger\Models\CounterFormat;
 use Test\TinyBlocks\Logger\Models\EmbeddedMetricPayload;
 use Test\TinyBlocks\Logger\Models\FieldAddition;
 use TinyBlocks\Logger\Correlation;
+use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Exceptions\RedactedDimension;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
+use TinyBlocks\Logger\Exceptions\UnwritableStream;
 use TinyBlocks\Logger\LogLevel;
 use TinyBlocks\Logger\Metrics\CloudWatch\EmbeddedMetricFormat;
 use TinyBlocks\Logger\Metrics\Metric;
@@ -48,6 +50,18 @@ final class TelemetryLoggerTest extends TestCase
 
         /** @Then the entry carries that level */
         self::assertStringContainsString('level=CRITICAL key=stock.empty', $this->logStream->contents());
+    }
+
+    public function testBuildWhenStreamIsNotOpenThenUnwritableStream(): void
+    {
+        /** @Given a builder described with the result of an opening that failed */
+        $builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withStream(stream: false);
+
+        /** @Then an exception is raised */
+        $this->expectException(UnwritableStream::class);
+
+        /** @When building the logger */
+        $builder->build();
     }
 
     public function testMetricWhenWrittenThenTheLineIsTheRecordAlone(): void
@@ -147,6 +161,18 @@ final class TelemetryLoggerTest extends TestCase
 
         /** @When writing it */
         $logger->metric(metric: $metric);
+    }
+
+    public function testBuildWhenTemplateCannotBeRenderedThenMalformedTemplate(): void
+    {
+        /** @Given a builder described with a template that can never be rendered */
+        $builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withTemplate(template: '100%');
+
+        /** @Then an exception is raised */
+        $this->expectException(MalformedTemplate::class);
+
+        /** @When building the logger */
+        $builder->build();
     }
 
     public function testBuilderWhenRedactionsGivenInTwoCallsThenBothReachTheMetric(): void
