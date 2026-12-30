@@ -25,7 +25,7 @@ final class RuledCoverage implements Coverage
         foreach ($payload as $key => $value) {
             $plan = $this->planOf(key: $key);
 
-            if ($plan->effect === Effect::REMOVED) {
+            if ($plan->effect->isRemoved()) {
                 continue;
             }
 

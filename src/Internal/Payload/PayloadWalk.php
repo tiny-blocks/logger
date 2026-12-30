@@ -6,7 +6,6 @@ namespace TinyBlocks\Logger\Internal\Payload;
 
 use ReflectionReference;
 use TinyBlocks\Logger\Internal\Redactor\Coverage;
-use TinyBlocks\Logger\Internal\Redactor\Effect;
 use TinyBlocks\Logger\Internal\Redactor\FieldPlan;
 use TinyBlocks\Logger\Internal\Redactor\Level;
 
@@ -84,9 +83,9 @@ final readonly class PayloadWalk
     public function opaque(FieldPlan $plan, int $depth, mixed $value): mixed
     {
         return match (true) {
-            is_null($value)                     => null,
-            $plan->effect === Effect::CONCEALED => $plan->concealed(value: $value),
-            default                             => $this->objects->read(
+            is_null($value)              => null,
+            $plan->effect->isConcealed() => $plan->concealed(value: $value),
+            default                      => $this->objects->read(
                 plan: $plan,
                 walk: $this,
                 depth: $depth,
