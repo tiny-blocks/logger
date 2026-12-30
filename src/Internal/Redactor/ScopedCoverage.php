@@ -39,7 +39,7 @@ final readonly class ScopedCoverage implements Coverage
             : $this->redaction;
         $within = new CustomCoverage(coverage: $nested, redaction: $redaction);
 
-        return $ruled->effect === Effect::CONCEALED
+        return $ruled->effect->isConcealed()
             ? FieldPlan::closed(within: $within)
             : FieldPlan::opened(
                 opened: new OpenedLevel(
