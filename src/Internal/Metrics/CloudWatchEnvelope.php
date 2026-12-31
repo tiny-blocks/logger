@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Metrics;
 
-use DateTimeImmutable;
 use TinyBlocks\Logger\Metrics\Metric;
 use TinyBlocks\Logger\Metrics\MetricDimension;
 use TinyBlocks\Logger\Metrics\MetricField;
+use TinyBlocks\Time\Instant;
 
 final readonly class CloudWatchEnvelope
 {
@@ -20,7 +20,7 @@ final readonly class CloudWatchEnvelope
     public function toPayload(): array
     {
         $name = $this->metric->name->value;
-        $timestamp = (new DateTimeImmutable()->getTimestamp() * self::MILLISECONDS_PER_SECOND);
+        $timestamp = (Instant::now()->toUnixSeconds() * self::MILLISECONDS_PER_SECOND);
         $fields = array_map(static fn(MetricField $field): string|int|float => $field->value, $this->metric->fields);
         $dimensions = array_map(
             static fn(MetricDimension $dimension): string => $dimension->value,
