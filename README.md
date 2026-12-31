@@ -148,6 +148,11 @@ builder as it is.
 
 Creates a builder with the default options. [StreamLogger::builder](#streamloggerbuilder) is the short way to call it.
 
+```php
+StreamLoggerBuilder::default()->withComponent(component: 'billing')->build()->info(message: 'invoice.sent');
+# component=billing correlation_id= level=INFO key=invoice.sent data=[]
+```
+
 #### StreamLoggerBuilder::withComponent
 
 Names the system that logs. It is empty when omitted.
@@ -254,6 +259,13 @@ $builder->build()->info(message: 'payment.started');
 #### StreamLoggerBuilder::build
 
 Creates the [StreamLogger](#streamlogger).
+
+```php
+$builder = StreamLogger::builder()->withComponent(component: 'billing')->withJsonLines();
+$builder->build()->notice(message: 'invoice.overdue', context: ['days' => 12]);
+# {"time":"2026-02-21T16:00:00.123+00:00","component":"billing","correlation_id":"","level":"NOTICE",
+# "key":"invoice.overdue","data":{"days":12}}
+```
 
 Raises `UnwritableStream` when the stream is not an open one, such as the `false` of an `fopen` that failed or the path
 of a file, and when it was opened only for reading. Raises `MalformedTemplate` when the template asks for more than six
@@ -397,14 +409,34 @@ $logger->metric(metric: $metric);
 Returns a [TelemetryLoggerBuilder](#telemetryloggerbuilder-1) for a [MetricFormat](#metricformat), the format in which
 the metrics are written.
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default());
+$builder->build()->warning(message: 'offer.expired', context: ['offerId' => 7]);
+# component= correlation_id= level=WARNING key=offer.expired data={"offerId":7}
+```
+
 #### TelemetryLogger::from
 
 Creates a logger from a [TelemetryLoggerBuilder](#telemetryloggerbuilder-1). It is what
 [TelemetryLoggerBuilder::build](#telemetryloggerbuilderbuild) calls, and it raises the same exceptions.
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withComponent(component: 'schedule');
+TelemetryLogger::from(builder: $builder)->info(message: 'offer.answered');
+# component=schedule correlation_id= level=INFO key=offer.answered data=[]
+```
+
 #### TelemetryLogger::metric
 
 Writes a [Metric](#metric) in the format of the metric backend, on the same stream as the entries.
+
+```php
+$telemetry = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->build();
+$telemetry->metric(metric: Metric::of(name: 'OfferAccepted', namespace: 'Acme/Waitlist'));
+# {"component":"","correlation_id":"","OfferAccepted":1,
+# "_aws":{"Timestamp":1771891200000,"CloudWatchMetrics":[{"Namespace":"Acme/Waitlist","Dimensions":[[]],
+# "Metrics":[{"Name":"OfferAccepted","Unit":"Count"}]}]}}
+```
 
 Each metric is a line of its own, with the component and the correlation id of the logger. Bind the id with
 [withCorrelation](#loggerwithcorrelation), because one given only in the context of an entry does not reach the metrics.
@@ -432,43 +464,106 @@ with the same defaults and rules, and every one returns a copy.
 Creates a builder for a [MetricFormat](#metricformat). [TelemetryLogger::builder](#telemetryloggerbuilder) is the short
 way to call it.
 
+```php
+$builder = TelemetryLoggerBuilder::from(format: EmbeddedMetricFormat::default());
+$builder->build()->error(message: 'offer.failed');
+# component= correlation_id= level=ERROR key=offer.failed data=[]
+```
+
 #### TelemetryLoggerBuilder::withComponent
 
 Names the system that logs, on the entries and on the metrics. See
 [StreamLoggerBuilder::withComponent](#streamloggerbuilderwithcomponent).
+
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withComponent(component: 'schedule');
+$builder->build()->metric(metric: Metric::of(name: 'OfferAccepted', namespace: 'Acme/Waitlist'));
+# {"component":"schedule","correlation_id":"","OfferAccepted":1,
+# "_aws":{"Timestamp":1771891200000,"CloudWatchMetrics":[{"Namespace":"Acme/Waitlist","Dimensions":[[]],
+# "Metrics":[{"Name":"OfferAccepted","Unit":"Count"}]}]}}
+```
 
 #### TelemetryLoggerBuilder::withStream
 
 Sets the open stream that receives the entries and the metrics. See
 [StreamLoggerBuilder::withStream](#streamloggerbuilderwithstream).
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default());
+$printer = $builder->withStream(stream: fopen('php://stdout', 'wb'))->build();
+```
+
 #### TelemetryLoggerBuilder::withMinimumLevel
 
 Discards the entries below a level. See [StreamLoggerBuilder::withMinimumLevel](#streamloggerbuilderwithminimumlevel).
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default());
+$quiet = $builder->withMinimumLevel(minimumLevel: LogLevel::ERROR)->build();
+$quiet->warning(message: 'offer.expired');
+# No entry. A metric is still written.
+```
+
 #### TelemetryLoggerBuilder::withTemplate
 
 Sets the format of the line of an entry. See [StreamLoggerBuilder::withTemplate](#streamloggerbuilderwithtemplate).
+
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default());
+$builder->withTemplate(template: "%s %s %s %s %s\n")->build()->info(message: 'offer.answered');
+# 2026-02-21T16:00:00+00:00   INFO offer.answered
+```
 
 #### TelemetryLoggerBuilder::withJsonLines
 
 Writes each entry as one JSON object. A metric keeps the shape of its format. See
 [StreamLoggerBuilder::withJsonLines](#streamloggerbuilderwithjsonlines).
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withJsonLines();
+$builder->build()->info(message: 'offer.answered', context: ['offerId' => 7]);
+# {"time":"2026-02-21T16:00:00.123+00:00","component":"","correlation_id":"","level":"INFO","key":"offer.answered",
+# "data":{"offerId":7}}
+```
+
 #### TelemetryLoggerBuilder::withRedactions
 
 Adds redactions to the ones already set. They mask the context of the entries and the fields of the metrics. See
 [StreamLoggerBuilder::withRedactions](#streamloggerbuilderwithredactions).
+
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->withRedactions(EmailRedaction::default());
+$metric = Metric::of(name: 'OfferAccepted', namespace: 'Acme')->withField(name: 'email', value: 'john@example.com');
+$builder->build()->metric(metric: $metric);
+# {"email":"jo**@example.com","component":"","correlation_id":"","OfferAccepted":1,
+# "_aws":{"Timestamp":1771891200000,"CloudWatchMetrics":[{"Namespace":"Acme","Dimensions":[[]],
+# "Metrics":[{"Name":"OfferAccepted","Unit":"Count"}]}]}}
+```
 
 #### TelemetryLoggerBuilder::withCorrelation
 
 Binds the entries and the metrics to a [Correlation](#correlation) from the start. See
 [StreamLoggerBuilder::withCorrelation](#streamloggerbuilderwithcorrelation).
 
+```php
+$builder = TelemetryLogger::builder(format: EmbeddedMetricFormat::default());
+$correlated = $builder->withCorrelation(correlation: Correlation::from(correlationId: 'req-1'))->build();
+$correlated->metric(metric: Metric::of(name: 'OfferAccepted', namespace: 'Acme/Waitlist'));
+# {"component":"","correlation_id":"req-1","OfferAccepted":1,
+# "_aws":{"Timestamp":1771891200000,"CloudWatchMetrics":[{"Namespace":"Acme/Waitlist","Dimensions":[[]],
+# "Metrics":[{"Name":"OfferAccepted","Unit":"Count"}]}]}}
+```
+
 #### TelemetryLoggerBuilder::build
 
 Creates the [TelemetryLogger](#telemetrylogger). Raises `UnwritableStream` and `MalformedTemplate` in the same cases as
 [StreamLoggerBuilder::build](#streamloggerbuilderbuild).
+
+```php
+$telemetry = TelemetryLogger::builder(format: EmbeddedMetricFormat::default())->build();
+$telemetry->critical(message: 'waitlist.full', context: ['size' => 500]);
+# component= correlation_id= level=CRITICAL key=waitlist.full data={"size":500}
+```
 
 ### Metric
 
@@ -568,6 +663,10 @@ The name of a metric, read in the property `value`. [Metric::of](#metricof) crea
 
 Creates a name from a text. Raises `BlankMetricIdentifier` when it is blank.
 
+```php
+MetricName::from(value: 'OfferAccepted')->value; # OfferAccepted
+```
+
 ### MetricNamespace
 
 The namespace of a metric, read in the property `value`. [Metric::of](#metricof) creates it.
@@ -575,6 +674,10 @@ The namespace of a metric, read in the property `value`. [Metric::of](#metricof)
 #### MetricNamespace::from
 
 Creates a namespace from a text. Raises `BlankMetricIdentifier` when it is blank.
+
+```php
+MetricNamespace::from(value: 'Acme/Waitlist')->value; # Acme/Waitlist
+```
 
 ### MetricField
 
@@ -584,6 +687,11 @@ A field of a metric, with the properties `name` and `value`. [Metric::withField]
 
 Creates a field from its name and its value, a text or a number. Raises `BlankMetricIdentifier` when the name is blank.
 
+```php
+$field = MetricField::of(name: 'attempts', value: 3);
+$field->value; # 3
+```
+
 ### MetricDimension
 
 A dimension of a metric, with the properties `name` and `value`. [Metric::withDimension](#metricwithdimension) creates
@@ -592,6 +700,11 @@ it.
 #### MetricDimension::of
 
 Creates a dimension from its name and its value, a text. Raises `BlankMetricIdentifier` when the name is blank.
+
+```php
+$dimension = MetricDimension::of(name: 'plan', value: 'saas');
+$dimension->name; # plan
+```
 
 ### MetricFormat
 
@@ -632,6 +745,11 @@ $logger->metric(metric: Metric::of(name: 'AppointmentCreated', namespace: 'Acme/
 Returns the array that is written as JSON. The `fields` and `dimensions` of the metric are keyed by name, and each item
 has a `name` and a `value`. The component and the correlation id arrive as the fields `component` and `correlation_id`.
 
+```php
+$metric = Metric::of(name: 'OfferAccepted', namespace: 'Acme/Waitlist')->withDimension(name: 'plan', value: 'saas');
+array_keys(EmbeddedMetricFormat::default()->format(metric: $metric)); # ['plan', 'OfferAccepted', '_aws']
+```
+
 It may raise `UnboundedDimension` to refuse a dimension.
 
 ### EmbeddedMetricFormat
@@ -656,6 +774,12 @@ The format fills the key `_aws`, so give this name to no metric, field, or dimen
 #### EmbeddedMetricFormat::default
 
 Creates the format. It refuses no dimension.
+
+```php
+$metric = Metric::of(name: 'UploadSize', namespace: 'Acme/Files')->withUnit(unit: MetricUnit::BYTES);
+$record = EmbeddedMetricFormat::default()->format(metric: $metric);
+$record['_aws']['CloudWatchMetrics'][0]['Metrics']; # [['Name' => 'UploadSize', 'Unit' => 'Bytes']]
+```
 
 #### EmbeddedMetricFormat::withUnboundedDimensions
 
@@ -1056,6 +1180,11 @@ Mask::preservingSeparators()->applyTo(hidden: 'Ada Lovelace'); # *** ********
 
 Returns the mask of a text.
 
+```php
+Mask::fixed(length: 3)->applyTo(hidden: '4111111111111111');        # ***
+Mask::preservingSeparators()->applyTo(hidden: '+55 11 99988-7766'); # +** ** *****-****
+```
+
 ### Visibility
 
 Which part of a value stays visible, for [GenericRedaction::masking](#genericredactionmasking).
@@ -1105,6 +1234,10 @@ Raises `NegativeVisibleLength` when the length is negative.
 
 Returns a value with its hidden part replaced by a [Mask](#mask).
 
+```php
+Visibility::edges(suffixLength: 4)->applyTo(mask: Mask::fixed(), value: '4111111111111111'); # ********1111
+```
+
 ### InMemoryLogger
 
 Keeps the entries in memory instead of writing them, for tests. The context stays as it was logged, without redaction,
@@ -1132,6 +1265,12 @@ $entry->correlation; # null
 #### InMemoryLogger::create
 
 Creates a logger without entries and without a correlation.
+
+```php
+$logger = InMemoryLogger::create();
+$logger->error(message: 'payment.refused', context: ['orderId' => 42]);
+$logger->entries()->first()->payload; # ['orderId' => 42]
+```
 
 #### InMemoryLogger::entries
 
