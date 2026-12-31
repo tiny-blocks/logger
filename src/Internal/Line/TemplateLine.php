@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Line;
 
-use DateTimeImmutable;
-use DateTimeInterface;
 use TinyBlocks\Logger\Exceptions\MalformedTemplate;
 use TinyBlocks\Logger\Internal\CorrelationColumn;
 use TinyBlocks\Logger\Internal\EncodedPayload;
 use TinyBlocks\Logger\Internal\EscapedField;
 use TinyBlocks\Logger\LogLevel;
+use TinyBlocks\Time\Instant;
+use TinyBlocks\Time\Timezone;
 use ValueError;
 
 final readonly class TemplateLine implements EntryLine
@@ -31,7 +31,7 @@ final readonly class TemplateLine implements EntryLine
     {
         return sprintf(
             $this->template,
-            new DateTimeImmutable()->format(DateTimeInterface::ATOM),
+            Instant::now()->toIso8601(zone: Timezone::local()),
             $this->component,
             EscapedField::fromWord(value: $correlation->toString())->toString(),
             $level->value,

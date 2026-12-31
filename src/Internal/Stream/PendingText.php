@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger\Internal\Stream;
 
+use TinyBlocks\Time\Deadline;
+use TinyBlocks\Time\Elapsed;
+use TinyBlocks\Time\SystemMonotonicClock;
+
 final readonly class PendingText
 {
     private const int SLICE_IN_BYTES = 65536;
     private const int PATIENCE_IN_NANOSECONDS = 100000000;
-    private const int NANOSECONDS_PER_MICROSECOND = 1000;
 
     public function __construct(private string $content, private mixed $resource)
     {
@@ -17,10 +20,13 @@ final readonly class PendingText
     public function deliverFrom(int $offset): void
     {
         $length = strlen($this->content);
-        $deadline = (hrtime(true) + self::PATIENCE_IN_NANOSECONDS);
+        $deadline = Deadline::after(
+            clock: new SystemMonotonicClock(),
+            limit: Elapsed::fromNanoseconds(nanoseconds: self::PATIENCE_IN_NANOSECONDS)
+        );
 
         while ($offset !== $length) {
-            $wait = max(0, intdiv(($deadline - hrtime(true)), self::NANOSECONDS_PER_MICROSECOND));
+            $wait = $deadline->remaining()->toMicroseconds();
             $readable = null;
             $writable = [$this->resource];
             $exceptional = null;
