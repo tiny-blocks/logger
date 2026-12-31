@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Logger;
 
-use Stringable;
 use TinyBlocks\Logger\Exceptions\UnknownLogLevel;
-use TinyBlocks\Logger\Internal\Payload\Marker;
+use TinyBlocks\Logger\Internal\PsrLevel;
 
 /**
  * The PSR-3 log levels, ordered from the least to the most severe.
@@ -31,21 +30,7 @@ enum LogLevel: string
      */
     public static function fromPsrLevel(mixed $level): LogLevel
     {
-        $text = match (true) {
-            $level instanceof LogLevel                                      => $level->value,
-            is_int($level), is_string($level), $level instanceof Stringable => (string)$level,
-            default                                                         => Marker::ofType(value: $level)
-        };
-
-        $logLevel = LogLevel::tryFrom(strtoupper($text));
-
-        if (is_null($logLevel)) {
-            $template = 'Unknown log level: %s.';
-
-            throw new UnknownLogLevel(message: sprintf($template, $text));
-        }
-
-        return $logLevel;
+        return PsrLevel::from(level: $level)->toLogLevel();
     }
 
     /**
